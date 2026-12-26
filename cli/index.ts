@@ -1,12 +1,4 @@
 #!/usr/bin/env bun
-import { runBuildCommand } from "./commands/build.ts";
-import { runCheckCommand } from "./commands/check.ts";
-import { runDevCommand } from "./commands/dev.ts";
-import { runGenerateCommand } from "./commands/generate.ts";
-import { runNewCommand } from "./commands/new.ts";
-import { runOpenApiCommand } from "./commands/openapi.ts";
-import { runRunCommand } from "./commands/run.ts";
-
 const HELP_TEXT = `modwire (mw) — Official Modwire Framework CLI (modwire-cli)
 
 Usage:
@@ -115,7 +107,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
 
   switch (command) {
     case "new":
-    case "n":
+    case "n": {
+      const { runNewCommand } = await import("./commands/new.ts");
       return runNewCommand({
         cwd,
         name: positionals[0],
@@ -126,8 +119,10 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         dryRun: flags["dry-run"] === true,
         force: flags.force === true,
       });
+    }
     case "generate":
-    case "g":
+    case "g": {
+      const { runGenerateCommand } = await import("./commands/generate.ts");
       return runGenerateCommand({
         cwd,
         schematic: positionals[0],
@@ -141,9 +136,13 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         dryRun: flags["dry-run"] === true,
         force: flags.force === true,
       });
-    case "check":
+    }
+    case "check": {
+      const { runCheckCommand } = await import("./commands/check.ts");
       return runCheckCommand({ cwd, entry, tsconfig });
-    case "openapi":
+    }
+    case "openapi": {
+      const { runOpenApiCommand } = await import("./commands/openapi.ts");
       return runOpenApiCommand({
         cwd,
         entry,
@@ -152,22 +151,29 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         title: typeof flags.title === "string" ? flags.title : undefined,
         version: typeof flags.version === "string" ? flags.version : undefined,
       });
-    case "build":
+    }
+    case "build": {
+      const { runBuildCommand } = await import("./commands/build.ts");
       return runBuildCommand({
         cwd,
         entry,
         tsconfig,
         outdir: typeof flags.outdir === "string" ? flags.outdir : undefined,
       });
-    case "run":
+    }
+    case "run": {
+      const { runRunCommand } = await import("./commands/run.ts");
       return runRunCommand({
         cwd,
         entry,
         tsconfig,
         skipAnalyze: flags["skip-analyze"] === true,
       });
-    case "dev":
+    }
+    case "dev": {
+      const { runDevCommand } = await import("./commands/dev.ts");
       return runDevCommand({ cwd, entry, tsconfig });
+    }
     default:
       console.error(`Unknown command: "${command}"\n`);
       console.log(HELP_TEXT);
