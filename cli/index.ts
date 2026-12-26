@@ -1,0 +1,181 @@
+#!/usr/bin/env bun
+import { runBuildCommand } from "./commands/build.ts";
+import { runCheckCommand } from "./commands/check.ts";
+import { runDevCommand } from "./commands/dev.ts";
+import { runGenerateCommand } from "./commands/generate.ts";
+import { runNewCommand } from "./commands/new.ts";
+import { runOpenApiCommand } from "./commands/openapi.ts";
+import { runRunCommand } from "./commands/run.ts";
+
+const HELP_TEXT = `modwire (mw) — Official Modwire Framework CLI (modwire-cli)
+
+Usage:
+  modwire <command> [args] [options]
+
+Project & Code Generation:
+  new (n) <name>                   Create a new Modwire project
+  generate (g) <schematic> <name>  Generate a Modwire schematic:
+                                     module (mo)
+                                     controller (co)
+                                     provider / service (pr / s)
+                                     middleware (mi)
+                                     resource (res)
+
+Runtime & Build Commands:
+  run                              Prepare required metadata and start the application
+  dev                              Run in development mode with watching and recompilation
+  build                            Compile metadata and build the application for production
+  check                            Validate TypeScript, decorators, and metadata extraction
+  openapi                          Generate the OpenAPI 3.1 specification
+
+Common Options:
+  --cwd <dir>                      Working directory (default: process.cwd())
+  --entry <file>                   Application entry point (default: src/main.ts or src/index.ts)
+  --tsconfig <file>                Path to tsconfig.json
+  --out <file>                     Output file path (for openapi)
+  --outdir <dir>                   Output directory (for build, default: dist)
+  --title <title>                  OpenAPI info.title
+  --version <ver>                  OpenAPI info.version
+
+Generator Options:
+  --path <dir>                     Base directory for generated files (default: src)
+  --scope <scope>                  Provider/middleware scope: singleton | request | transient
+  --class                          Generate class-based DI middleware (for g middleware)
+  --flat                           Generate files directly in --path without a subfolder
+  --no-spec                        Skip generating unit/integration test files
+  --skip-import                    Skip auto-registering into the nearest @Module()
+  --no-docs                        Skip Scalar /docs controller (for new)
+  --skip-install                   Skip running bun install (for new)
+  --local <modwire-dir>            Point new project dependencies to a local modwire checkout
+  --dry-run                        Preview generated files without writing to disk
+  --force                          Overwrite existing files
+  -h, --help                       Show help
+`;
+
+const BOOLEAN_FLAGS = new Set([
+  "help",
+  "class",
+  "flat",
+  "no-spec",
+  "skip-import",
+  "no-docs",
+  "skip-install",
+  "skip-analyze",
+  "dry-run",
+  "force",
+]);
+
+function parseArgs(argv: readonly string[]): {
+  command: string | undefined;
+  positionals: string[];
+  flags: Record<string, string | boolean>;
+} {
+  const positionals: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "-h" || arg === "--help") {
+      flags.help = true;
+    } else if (arg.startsWith("--")) {
+      const eqIdx = arg.indexOf("=");
+      if (eqIdx !== -1) {
+        flags[arg.slice(2, eqIdx)] = arg.slice(eqIdx + 1);
+      } else {
+        const key = arg.slice(2);
+        const next = argv[i + 1];
+        if (!BOOLEAN_FLAGS.has(key) && next && !next.startsWith("-")) {
+          flags[key] = next;
+          i++;
+        } else {
+          flags[key] = true;
+        }
+      }
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const [command, ...rest] = positionals;
+  return { command, positionals: rest, flags };
+}
+
+export async function runCli(argv: readonly string[]): Promise<number> {
+  const { command, positionals, flags } = parseArgs(argv);
+
+  if (!command || flags.help) {
+    console.log(HELP_TEXT);
+    return 0;
+  }
+
+  const cwd = typeof flags.cwd === "string" ? flags.cwd : process.cwd();
+  const entry = typeof flags.entry === "string" ? flags.entry : undefined;
+  const tsconfig =
+    typeof flags.tsconfig === "string" ? flags.tsconfig : undefined;
+
+  switch (command) {
+    case "new":
+    case "n":
+      return runNewCommand({
+        cwd,
+        name: positionals[0],
+        dir: typeof flags.dir === "string" ? flags.dir : undefined,
+        local: typeof flags.local === "string" ? flags.local : undefined,
+        noDocs: flags["no-docs"] === true,
+        skipInstall: flags["skip-install"] === true,
+        dryRun: flags["dry-run"] === true,
+        force: flags.force === true,
+      });
+    case "generate":
+    case "g":
+      return runGenerateCommand({
+        cwd,
+        schematic: positionals[0],
+        name: positionals[1],
+        basePath: typeof flags.path === "string" ? flags.path : undefined,
+        scope: typeof flags.scope === "string" ? flags.scope : undefined,
+        asClass: flags.class === true,
+        flat: flags.flat === true,
+        noSpec: flags["no-spec"] === true,
+        skipImport: flags["skip-import"] === true,
+        dryRun: flags["dry-run"] === true,
+        force: flags.force === true,
+      });
+    case "check":
+      return runCheckCommand({ cwd, entry, tsconfig });
+    case "openapi":
+      return runOpenApiCommand({
+        cwd,
+        entry,
+        tsconfig,
+        out: typeof flags.out === "string" ? flags.out : undefined,
+        title: typeof flags.title === "string" ? flags.title : undefined,
+        version: typeof flags.version === "string" ? flags.version : undefined,
+      });
+    case "build":
+      return runBuildCommand({
+        cwd,
+        entry,
+        tsconfig,
+        outdir: typeof flags.outdir === "string" ? flags.outdir : undefined,
+      });
+    case "run":
+      return runRunCommand({
+        cwd,
+        entry,
+        tsconfig,
+        skipAnalyze: flags["skip-analyze"] === true,
+      });
+    case "dev":
+      return runDevCommand({ cwd, entry, tsconfig });
+    default:
+      console.error(`Unknown command: "${command}"\n`);
+      console.log(HELP_TEXT);
+      return 1;
+  }
+}
+
+if (import.meta.main) {
+  const code = await runCli(process.argv.slice(2));
+  process.exit(code);
+}

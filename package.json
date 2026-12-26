@@ -1,0 +1,78 @@
+{
+  "name": "modwire",
+  "version": "0.1.0",
+  "description": "Modular, explicit TypeScript backend framework with portable Fetch core, constructor DI, and automatic OpenAPI 3.1",
+  "license": "MIT",
+  "author": "xmreur",
+  "homepage": "https://github.com/xmreur/modwire#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xmreur/modwire.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xmreur/modwire/issues"
+  },
+  "engines": {
+    "bun": ">=1.5.0",
+    "node": ">=20.0.0"
+  },
+  "type": "module",
+  "module": "./dist/index.js",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "modwire",
+    "typescript",
+    "bun",
+    "backend",
+    "framework",
+    "dependency-injection",
+    "openapi",
+    "fetch"
+  ],
+  "exports": {
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./adapters/bun": {
+      "bun": "./src/adapters/bun/index.ts",
+      "types": "./dist/adapters/bun/index.d.ts",
+      "import": "./dist/adapters/bun/index.js"
+    },
+    "./adapters/node": {
+      "bun": "./src/adapters/node/index.ts",
+      "types": "./dist/adapters/node/index.d.ts",
+      "import": "./dist/adapters/node/index.js"
+    },
+    "./adapters/deno": {
+      "bun": "./src/adapters/deno/index.ts",
+      "types": "./dist/adapters/deno/index.d.ts",
+      "import": "./dist/adapters/deno/index.js"
+    }
+  },
+  "workspaces": [
+    "cli"
+  ],
+  "scripts": {
+    "build": "bun run scripts/build-packages.ts",
+    "prepublishOnly": "bun run build && bun test && bun run typecheck",
+    "test": "bun test",
+    "typecheck": "bun check",
+    "lint": "bun lint",
+    "fmt": "bun fmt"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  }
+}

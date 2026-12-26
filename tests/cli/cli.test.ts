@@ -1,0 +1,242 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { ProjectAnalyzer } from "../../cli/compiler/analyzer.ts";
+import { runCli } from "../../cli/index.ts";
+
+const REPO_ROOT = path.resolve(import.meta.dir, "../..");
+const FIXTURE_FILE = path.resolve(
+  import.meta.dir,
+  "../openapi/fixtures/sample-app.ts",
+);
+
+async function setupTempProject(tmpDir: string): Promise<void> {
+  await symlink(
+    path.join(REPO_ROOT, "node_modules"),
+    path.join(tmpDir, "node_modules"),
+  );
+  await writeFile(
+    path.join(tmpDir, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        lib: ["ESNext"],
+        target: "ESNext",
+        module: "Preserve",
+        moduleResolution: "bundler",
+        allowImportingTsExtensions: true,
+        noEmit: true,
+        strict: true,
+        skipLibCheck: true,
+        types: ["bun"],
+        experimentalDecorators: true,
+        emitDecoratorMetadata: true,
+      },
+    }),
+    "utf8",
+  );
+}
+
+describe("modwire CLI", () => {
+  test("check command validates fixture without errors", async () => {
+    const code = await runCli(["check", "--entry", FIXTURE_FILE]);
+    expect(code).toBe(0);
+  });
+
+  test("openapi command writes .modwire/metadata.json and OpenAPI 3.1 output file", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-cli-test-"));
+    try {
+      const outPath = path.join(tmpDir, "openapi.json");
+      const code = await runCli([
+        "openapi",
+        "--cwd",
+        tmpDir,
+        "--entry",
+        FIXTURE_FILE,
+        "--out",
+        outPath,
+        "--title",
+        "CLI Generated API",
+        "--version",
+        "0.5.0",
+      ]);
+
+      expect(code).toBe(0);
+
+      const spec = JSON.parse(await readFile(outPath, "utf8")) as {
+        openapi: string;
+        info: { title: string; version: string };
+        paths: Record<string, unknown>;
+      };
+      expect(spec.openapi).toBe("3.1.0");
+      expect(spec.info).toEqual({ title: "CLI Generated API", version: "0.5.0" });
+      expect(spec.paths["/api/v1/users"]).toBeDefined();
+
+      const metaRaw = await readFile(
+        path.join(tmpDir, ".modwire", "metadata.json"),
+        "utf8",
+      );
+      const meta = JSON.parse(metaRaw) as { version: number; routes: unknown[] };
+      expect(meta.version).toBe(1);
+      expect(meta.routes.length).toBe(6);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("build command bundles production JS + metadata and runs cleanly without TS compiler", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-build-test-"));
+    try {
+      await setupTempProject(tmpDir);
+      const entryFile = path.join(tmpDir, "src", "main.ts");
+      await Bun.write(
+        entryFile,
+        `import { App, Controller, Get, Module } from "${path.join(REPO_ROOT, "src/index.ts")}";
+
+@Controller("/ping")
+class PingController {
+  @Get("/")
+  ping(): { pong: boolean } {
+    return { pong: true };
+  }
+}
+
+@Module({ controllers: [PingController] })
+class AppModule {}
+
+const app = new App({ module: AppModule });
+await app.init();
+const res = await app.fetch(new Request("http://localhost/ping"));
+console.log(await res.text());
+await app.close();
+`,
+      );
+
+      const code = await runCli([
+        "build",
+        "--cwd",
+        tmpDir,
+        "--entry",
+        entryFile,
+        "--outdir",
+        "dist",
+      ]);
+      expect(code).toBe(0);
+      expect(existsSync(path.join(tmpDir, "dist/main.js"))).toBe(true);
+      expect(existsSync(path.join(tmpDir, "dist/metadata.json"))).toBe(true);
+      expect(existsSync(path.join(tmpDir, ".modwire/metadata.json"))).toBe(true);
+
+      // Execute the compiled bundle directly to prove it runs cleanly
+      const proc = Bun.spawn(["bun", "run", path.join(tmpDir, "dist/main.js")], {
+        cwd: tmpDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const exitCode = await proc.exited;
+      const stdout = await new Response(proc.stdout).text();
+      expect(exitCode).toBe(0);
+      expect(stdout.trim()).toBe('{"pong":true}');
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("run command prepares metadata and executes the application entry point", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-run-test-"));
+    try {
+      await setupTempProject(tmpDir);
+      const entryFile = path.join(tmpDir, "index.ts");
+      await Bun.write(
+        entryFile,
+        `import { Controller, Get, Module, ModwireFactory } from "${path.join(REPO_ROOT, "src/index.ts")}";
+
+@Controller("/status")
+class StatusController {
+  @Get("/")
+  status(): { alive: boolean } {
+    return { alive: true };
+  }
+}
+
+@Module({ controllers: [StatusController] })
+class AppModule {}
+
+const app = await ModwireFactory.create(AppModule);
+const res = await app.fetch(new Request("http://localhost/status"));
+if (res.status !== 200) process.exit(1);
+await app.close();
+`,
+      );
+
+      const code = await runCli(["run", "--cwd", tmpDir, "--entry", entryFile]);
+      expect(code).toBe(0);
+      expect(existsSync(path.join(tmpDir, ".modwire/metadata.json"))).toBe(true);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("ProjectAnalyzer incremental Snapshot.update() picks up file edits without recreating the API", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-inc-test-"));
+    const analyzer = new ProjectAnalyzer();
+    try {
+      const file = path.join(tmpDir, "app.ts");
+      const srcImport = path.join(REPO_ROOT, "src/index.ts");
+
+      await writeFile(
+        file,
+        `import { Controller, Get, Module } from "${srcImport}";
+
+@Controller("/v1")
+class V1Controller {
+  @Get("/one")
+  one(): { a: number } { return { a: 1 }; }
+}
+
+@Module({ controllers: [V1Controller] })
+class AppModule {}
+`,
+        "utf8",
+      );
+
+      const first = await analyzer.analyze({
+        cwd: tmpDir,
+        rootFiles: [file],
+        incremental: true,
+      });
+      expect(first.routes.map((r) => r.path)).toEqual(["/v1/one"]);
+
+      // Edit file on disk to add a second route
+      await writeFile(
+        file,
+        `import { Controller, Get, Module } from "${srcImport}";
+
+@Controller("/v1")
+class V1Controller {
+  @Get("/one")
+  one(): { a: number } { return { a: 1 }; }
+
+  @Get("/two")
+  two(): { b: string } { return { b: "ok" }; }
+}
+
+@Module({ controllers: [V1Controller] })
+class AppModule {}
+`,
+        "utf8",
+      );
+
+      const second = await analyzer.analyze({
+        cwd: tmpDir,
+        rootFiles: [file],
+        incremental: true,
+        changedFiles: [file],
+      });
+      expect(second.routes.map((r) => r.path)).toEqual(["/v1/one", "/v1/two"]);
+    } finally {
+      await analyzer.close();
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

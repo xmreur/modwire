@@ -1,0 +1,66 @@
+import { copyFile, rm } from "node:fs/promises";
+import path from "node:path";
+
+const ROOT = path.resolve(import.meta.dir, "..");
+const DIST_DIR = path.join(ROOT, "dist");
+const CLI_DIST_DIR = path.join(ROOT, "cli", "dist");
+
+await rm(DIST_DIR, { recursive: true, force: true });
+await rm(CLI_DIST_DIR, { recursive: true, force: true });
+
+// 1. Build ESM JS outputs for `modwire` (core + Bun/Node/Deno adapters)
+const coreBuild = await Bun.build({
+  entrypoints: [
+    path.join(ROOT, "src/index.ts"),
+    path.join(ROOT, "src/adapters/bun/index.ts"),
+    path.join(ROOT, "src/adapters/node/index.ts"),
+    path.join(ROOT, "src/adapters/deno/index.ts"),
+  ],
+  root: path.join(ROOT, "src"),
+  outdir: DIST_DIR,
+  target: "bun",
+  format: "esm",
+  splitting: true,
+  sourcemap: "external",
+  external: ["node:*"],
+});
+
+if (!coreBuild.success) {
+  for (const log of coreBuild.logs) console.error(log);
+  process.exit(1);
+}
+
+// 2. Emit .d.ts type declarations for `modwire` via TypeScript 7
+const dtsProc = Bun.spawn(
+  ["./node_modules/.bin/tsc", "-p", "tsconfig.build.json"],
+  {
+    cwd: ROOT,
+    stdout: "inherit",
+    stderr: "inherit",
+  },
+);
+const dtsCode = await dtsProc.exited;
+if (dtsCode !== 0) {
+  process.exit(dtsCode);
+}
+
+// 3. Build `modwire-cli` ESM executable
+const cliBuild = await Bun.build({
+  entrypoints: [path.join(ROOT, "cli/index.ts")],
+  outdir: CLI_DIST_DIR,
+  target: "bun",
+  format: "esm",
+  sourcemap: "external",
+  external: ["modwire", "typescript", "typescript/*", "node:*"],
+});
+
+if (!cliBuild.success) {
+  for (const log of cliBuild.logs) console.error(log);
+  process.exit(1);
+}
+
+await copyFile(path.join(ROOT, "LICENSE"), path.join(ROOT, "cli", "LICENSE"));
+
+console.log(
+  `Built modwire (${coreBuild.outputs.length} JS files + .d.ts) and modwire-cli (${cliBuild.outputs.length} files).`,
+);

@@ -1,0 +1,51 @@
+{
+  "name": "modwire-cli",
+  "version": "0.1.0",
+  "description": "Official CLI, TypeScript 7 OpenAPI analyzer, and code generator for Modwire",
+  "license": "MIT",
+  "author": "xmreur",
+  "homepage": "https://github.com/xmreur/modwire/tree/main/cli#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xmreur/modwire.git",
+    "directory": "cli"
+  },
+  "bugs": {
+    "url": "https://github.com/xmreur/modwire/issues"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "index.ts",
+    "commands",
+    "compiler",
+    "generators",
+    "README.md",
+    "LICENSE"
+  ],
+  "bin": {
+    "modwire": "./index.ts",
+    "mw": "./index.ts"
+  },
+  "exports": {
+    ".": {
+      "bun": "./index.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "prepublishOnly": "bun run --cwd .. build && bun test --cwd .. && bun run --cwd .. typecheck"
+  },
+  "peerDependencies": {
+    "modwire": ">=0.1.0",
+    "typescript": "^7"
+  },
+  "peerDependenciesMeta": {
+    "modwire": {
+      "optional": true
+    }
+  }
+}
