@@ -1,4 +1,7 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 const HELP_TEXT = `modwire (mw) — Official Modwire Framework CLI (modwire-cli)
 
 Usage:
@@ -181,7 +184,22 @@ export async function runCli(argv: readonly string[]): Promise<number> {
   }
 }
 
-if (import.meta.main) {
+function isEntrypoint(): boolean {
+  if ("main" in import.meta && (import.meta as { main?: boolean }).main) {
+    return true;
+  }
+  const argv1 = process.argv[1];
+  if (!argv1) return false;
+  try {
+    return (
+      realpathSync(argv1) === realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+if (isEntrypoint()) {
   const code = await runCli(process.argv.slice(2));
   process.exit(code);
 }

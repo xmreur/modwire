@@ -1,4 +1,4 @@
-import { copyFile, rm } from "node:fs/promises";
+import { chmod, copyFile, rm } from "node:fs/promises";
 import path from "node:path";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -46,11 +46,11 @@ if (dtsCode !== 0) {
   process.exit(dtsCode);
 }
 
-// 3. Build `modwire-cli` ESM executable
+// 3. Build `modwire-cli` portable ESM executable (works on Node.js, Bun, and Deno)
 const cliBuild = await Bun.build({
   entrypoints: [path.join(ROOT, "cli/index.ts")],
   outdir: CLI_DIST_DIR,
-  target: "bun",
+  target: "node",
   format: "esm",
   sourcemap: "external",
   external: ["modwire", "typescript", "typescript/*", "node:*"],
@@ -61,6 +61,7 @@ if (!cliBuild.success) {
   process.exit(1);
 }
 
+await chmod(path.join(CLI_DIST_DIR, "index.js"), 0o755);
 await copyFile(path.join(ROOT, "LICENSE"), path.join(ROOT, "cli", "LICENSE"));
 
 console.log(

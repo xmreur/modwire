@@ -14,7 +14,7 @@
     "url": "https://github.com/xmreur/modwire/issues"
   },
   "engines": {
-    "bun": ">=1.5.0"
+    "node": ">=22.0.0"
   },
   "type": "module",
   "files": [
@@ -27,8 +27,8 @@
     "LICENSE"
   ],
   "bin": {
-    "modwire": "./index.ts",
-    "mw": "./index.ts"
+    "modwire": "./dist/index.js",
+    "mw": "./dist/index.js"
   },
   "exports": {
     ".": {
