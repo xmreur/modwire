@@ -227,4 +227,71 @@ describe("Runtime Validation (Standard Schema v1 & JSON Schema)", () => {
 
     await app.close();
   });
+
+  test("enforces string/number/array/object constraints, format, additionalProperties: false, and oneOf", () => {
+    const validator = createJsonSchemaValidator({
+      type: "object",
+      additionalProperties: false,
+      required: ["email", "createdAt", "age", "code", "tags", "choice"],
+      properties: {
+        email: { type: "string", format: "email", minLength: 5, maxLength: 64 },
+        createdAt: { type: "string", format: "date-time" },
+        website: { type: "string", format: "uri" },
+        id: { type: "string", format: "uuid" },
+        code: { type: "string", pattern: "^[A-Z]{3}-\\d{2}$" },
+        age: { type: "integer", minimum: 18, maximum: 120, multipleOf: 2 },
+        tags: { type: "array", items: { type: "string" }, uniqueItems: true },
+        choice: {
+          oneOf: [
+            { type: "number", minimum: 0 },
+            { type: "number", maximum: 10 },
+          ],
+        },
+      },
+    });
+
+    // Valid payload: choice=20 matches ONLY the first oneOf branch (>= 0, not <= 10)
+    const ok = validator["~standard"].validate({
+      email: "ada@example.com",
+      createdAt: "2026-12-27T04:00:00Z",
+      website: "https://example.com",
+      id: "550e8400-e29b-41d4-a716-446655440000",
+      code: "ABC-42",
+      age: 30,
+      tags: ["a", "b"],
+      choice: 20,
+    });
+    expect("issues" in ok && ok.issues).toBeFalsy();
+
+    // Invalid payload triggering every new constraint
+    const bad = validator["~standard"].validate({
+      email: "bad",
+      createdAt: "not-a-date",
+      website: "not-a-url",
+      id: "not-a-uuid",
+      code: "abc-1",
+      age: 17,
+      tags: ["dup", "dup"],
+      choice: 5, // matches BOTH oneOf branches -> fails!
+      extraField: "disallowed",
+    });
+    expect("issues" in bad && bad.issues && bad.issues.length).toBeGreaterThanOrEqual(
+      9,
+    );
+    const messages =
+      "issues" in bad && bad.issues ? bad.issues.map((i) => i.message) : [];
+    expect(messages.some((m) => m.includes('format "email"'))).toBe(true);
+    expect(messages.some((m) => m.includes("length >= 5"))).toBe(true);
+    expect(messages.some((m) => m.includes('format "date-time"'))).toBe(true);
+    expect(messages.some((m) => m.includes('format "uri"'))).toBe(true);
+    expect(messages.some((m) => m.includes('format "uuid"'))).toBe(true);
+    expect(messages.some((m) => m.includes("pattern"))).toBe(true);
+    expect(messages.some((m) => m.includes("number >= 18"))).toBe(true);
+    expect(messages.some((m) => m.includes("multiple of 2"))).toBe(true);
+    expect(messages.some((m) => m.includes("unique"))).toBe(true);
+    expect(messages.some((m) => m.includes("oneOf"))).toBe(true);
+    expect(messages.some((m) => m.includes('additional property "extraField"'))).toBe(
+      true,
+    );
+  });
 });
