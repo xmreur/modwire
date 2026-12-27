@@ -310,4 +310,197 @@ export class NotesModule {}
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("expands whole-object @Query(), preserves TS default values, extracts createJsonSchemaValidator, and follows nested $ref constraints", async () => {
+    const tmpDir = await mkdtemp(
+      path.join(os.tmpdir(), "modwire-openapi-parity-"),
+    );
+    try {
+      const srcImport = path.resolve(import.meta.dir, "../../src/index.ts");
+      const entryFile = path.join(tmpDir, "app.ts");
+
+      await writeFile(
+        entryFile,
+        `import {
+  Body,
+  Controller,
+  Cookies,
+  createJsonSchemaValidator,
+  Get,
+  Headers,
+  Module,
+  Post,
+  Query,
+  type StandardSchemaV1,
+} from "${srcImport}";
+
+interface ZAny extends StandardSchemaV1<any, any> {
+  min(n: number): this;
+  max(n: number): this;
+  int(): this;
+  email(): this;
+  optional(): this;
+}
+declare const z: {
+  string(): ZAny;
+  coerce: { number(): ZAny };
+  object(shape: Record<string, ZAny>): ZAny;
+};
+
+export interface AuthorDto {
+  name: string;
+  email: string;
+}
+
+export interface CreatePostDto {
+  title: string;
+  author: AuthorDto;
+}
+
+const AuthorSchema = z.object({
+  name: z.string().min(2).max(80),
+  email: z.string().email(),
+});
+
+const CreatePostSchema = z.object({
+  title: z.string().min(3).max(200),
+  author: AuthorSchema,
+});
+
+const ListQuerySchema = z.object({
+  search: z.string().min(1).max(64).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+});
+
+type ListQueryDto = {
+  search?: string;
+  page?: number;
+};
+
+const ApiKeySchema = z.string().min(16);
+const SessionSchema = z.string().min(8).optional();
+
+const JsonValidatedBody = createJsonSchemaValidator<{ code: string }>({
+  type: "object",
+  additionalProperties: false,
+  required: ["code"],
+  properties: {
+    code: { type: "string", minLength: 4, maxLength: 10, pattern: "^[A-Z]+$" },
+  },
+});
+
+@Controller("/posts")
+export class PostsController {
+  @Get("/")
+  list(
+    @Query(ListQuerySchema) query: ListQueryDto,
+    @Query("limit") limit = 20,
+    @Headers("X-Api-Key", ApiKeySchema) apiKey: string,
+    @Cookies("session", SessionSchema) session?: string,
+  ): { ok: boolean } {
+    return { ok: Boolean(query && limit && apiKey && session !== undefined) };
+  }
+
+  @Post("/")
+  create(@Body(CreatePostSchema) body: CreatePostDto): CreatePostDto {
+    return body;
+  }
+
+  @Post("/verify")
+  verify(@Body(JsonValidatedBody) body: { code: string }): { code: string } {
+    return body;
+  }
+}
+
+@Module({ controllers: [PostsController] })
+export class PostsModule {}
+`,
+        "utf8",
+      );
+
+      const metadata = await analyzer.analyze({
+        cwd: tmpDir,
+        rootFiles: [entryFile],
+        tsconfigPath: path.resolve(import.meta.dir, "../../tsconfig.json"),
+      });
+
+      const doc = generateOpenApiDocument(metadata, {
+        title: "Posts API",
+        version: "1.0.0",
+      });
+
+      // 1. Whole-object @Query(ListQuerySchema) expanded + TS default on limit + @Headers/@Cookies schemas
+      const listOp = doc.paths["/posts"]?.get;
+      expect(listOp?.parameters).toEqual([
+        {
+          name: "search",
+          in: "query",
+          required: false,
+          schema: { type: "string", minLength: 1, maxLength: 64 },
+        },
+        {
+          name: "page",
+          in: "query",
+          required: false,
+          schema: { type: "integer", minimum: 1 },
+        },
+        {
+          name: "limit",
+          in: "query",
+          required: false,
+          schema: { type: "number", default: 20 },
+        },
+        {
+          name: "x-api-key",
+          in: "header",
+          required: true,
+          schema: { type: "string", minLength: 16 },
+        },
+        {
+          name: "session",
+          in: "cookie",
+          required: false,
+          schema: { type: "string", minLength: 8 },
+        },
+      ]);
+
+      // 2. Nested $ref (AuthorDto) received Zod constraints
+      expect(doc.components.schemas.CreatePostDto).toEqual({
+        type: "object",
+        properties: {
+          title: { type: "string", minLength: 3, maxLength: 200 },
+          author: { $ref: "#/components/schemas/AuthorDto" },
+        },
+        required: ["title", "author"],
+      });
+      expect(doc.components.schemas.AuthorDto).toEqual({
+        type: "object",
+        properties: {
+          name: { type: "string", minLength: 2, maxLength: 80 },
+          email: { type: "string", format: "email" },
+        },
+        required: ["name", "email"],
+      });
+
+      // 3. Built-in createJsonSchemaValidator constraints extracted into OpenAPI
+      const verifyOp = doc.paths["/posts/verify"]?.post;
+      expect(
+        verifyOp?.requestBody?.content["application/json"]?.schema,
+      ).toEqual({
+        type: "object",
+        additionalProperties: false,
+        required: ["code"],
+        properties: {
+          code: {
+            type: "string",
+            minLength: 4,
+            maxLength: 10,
+            pattern: "^[A-Z]+$",
+          },
+        },
+      });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

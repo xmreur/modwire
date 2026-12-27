@@ -75,24 +75,65 @@ function createParamDecorator(
   };
 }
 
-export function Param(name?: string, schema?: StandardSchemaV1): ParameterDecorator {
-  return createParamDecorator("param", name, schema);
+function resolveKeyAndSchema(
+  nameOrSchema?: string | StandardSchemaV1,
+  maybeSchema?: StandardSchemaV1,
+  lowercaseKey = false,
+): { key?: string; schema?: StandardSchemaV1 } {
+  if (typeof nameOrSchema === "string") {
+    return {
+      key: lowercaseKey ? nameOrSchema.toLowerCase() : nameOrSchema,
+      schema: maybeSchema,
+    };
+  }
+  return {
+    key: undefined,
+    schema: nameOrSchema ?? maybeSchema,
+  };
 }
 
-export function Query(name?: string, schema?: StandardSchemaV1): ParameterDecorator {
-  return createParamDecorator("query", name, schema);
+export function Param(schema: StandardSchemaV1): ParameterDecorator;
+export function Param(name?: string, schema?: StandardSchemaV1): ParameterDecorator;
+export function Param(
+  nameOrSchema?: string | StandardSchemaV1,
+  schema?: StandardSchemaV1,
+): ParameterDecorator {
+  const resolved = resolveKeyAndSchema(nameOrSchema, schema);
+  return createParamDecorator("param", resolved.key, resolved.schema);
+}
+
+export function Query(schema: StandardSchemaV1): ParameterDecorator;
+export function Query(name?: string, schema?: StandardSchemaV1): ParameterDecorator;
+export function Query(
+  nameOrSchema?: string | StandardSchemaV1,
+  schema?: StandardSchemaV1,
+): ParameterDecorator {
+  const resolved = resolveKeyAndSchema(nameOrSchema, schema);
+  return createParamDecorator("query", resolved.key, resolved.schema);
 }
 
 export function Body(schema?: StandardSchemaV1): ParameterDecorator {
   return createParamDecorator("body", undefined, schema);
 }
 
-export function Headers(name?: string): ParameterDecorator {
-  return createParamDecorator("headers", name?.toLowerCase());
+export function Headers(schema: StandardSchemaV1): ParameterDecorator;
+export function Headers(name?: string, schema?: StandardSchemaV1): ParameterDecorator;
+export function Headers(
+  nameOrSchema?: string | StandardSchemaV1,
+  schema?: StandardSchemaV1,
+): ParameterDecorator {
+  const resolved = resolveKeyAndSchema(nameOrSchema, schema, true);
+  return createParamDecorator("headers", resolved.key, resolved.schema);
 }
 
-export function Cookies(name?: string): ParameterDecorator {
-  return createParamDecorator("cookies", name);
+export function Cookies(schema: StandardSchemaV1): ParameterDecorator;
+export function Cookies(name?: string, schema?: StandardSchemaV1): ParameterDecorator;
+export function Cookies(
+  nameOrSchema?: string | StandardSchemaV1,
+  schema?: StandardSchemaV1,
+): ParameterDecorator {
+  const resolved = resolveKeyAndSchema(nameOrSchema, schema);
+  return createParamDecorator("cookies", resolved.key, resolved.schema);
 }
 
 export function Ctx(): ParameterDecorator {
