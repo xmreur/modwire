@@ -1,16 +1,63 @@
 # Caching Module (`modwire/cache`)
 
-`modwire/cache` provides a zero-dependency, runtime-portable caching module with a built-in bounded **in-memory LRU store**, a multi-client **Redis store** (Bun native `Bun.RedisClient`, `ioredis`, `node-redis`, `@upstash/redis`), **stampede-safe `cache.wrap()`**, named caches, timed health checks, and **HTTP response caching middleware**.
+`modwire/cache` provides a zero-dependency, runtime-portable caching module with a built-in bounded **in-memory LRU store**, a multi-client **Redis store** (Bun native `Bun.RedisClient`, `ioredis`, `node-redis`, `@upstash/redis`), **HTTP response caching middleware**, **stampede-safe `cache.wrap()`**, named caches, and timed health checks.
+
+## When to Use `cacheMiddleware` vs `CacheService`
+
+You **do not** need both on the same endpoint — register `CacheModule.forRoot({ global: true })` once in `AppModule`, then pick whichever layer fits:
+
+| Approach | Best For | Service Boilerplate |
+| --- | --- | --- |
+| **`@UseMiddleware(cacheMiddleware(...))`** | Caching entire `GET`/`HEAD` endpoint responses (`X-Cache: HIT/MISS`) | **None** — controller/service is skipped completely on cache hit |
+| **`CacheService` (`cache.wrap` / `del`)** | Caching shared/computed data inside a service, or **invalidating** cached keys on `POST`/`PATCH`/`DELETE` | Inject `CacheService` only where needed |
 
 ---
 
-## Quick Start (In-Memory LRU)
+## Quick Start: HTTP Response Caching (`cacheMiddleware`)
 
-When no `store` is passed, `CacheModule.forRoot()` uses `MemoryCacheStore` (bounded O(1) LRU with lazy per-key TTL expiration and zero background timers):
+Register `CacheModule.forRoot({ global: true })` once in `AppModule` (defaults to a bounded O(1) in-memory LRU `MemoryCacheStore` with lazy per-key TTL and zero background timers), then attach `cacheMiddleware(...)` to any route or controller:
 
 ```ts
-import { Controller, Get, Injectable, Module, Param } from "modwire";
-import { CacheModule, CacheService } from "modwire/cache";
+import { Controller, Get, Module, UseMiddleware } from "modwire";
+import { CacheModule, cacheMiddleware } from "modwire/cache";
+
+@Controller("/posts")
+export class PostsController {
+  constructor(private readonly posts: PostsService) {}
+
+  // Caches the entire HTTP response for 30s (returns X-Cache: MISS, then X-Cache: HIT)
+  @Get("/")
+  @UseMiddleware(cacheMiddleware({ ttlMs: 30_000 }))
+  list() {
+    return this.posts.findAll();
+  }
+}
+
+@Module({
+  imports: [
+    CacheModule.forRoot({
+      global: true,      // available to all modules without re-importing
+      ttlMs: 60_000,     // default TTL (60s)
+      maxEntries: 5_000, // bounded LRU cap (default: 1000)
+    }),
+  ],
+  controllers: [PostsController],
+  providers: [PostsService],
+})
+export class AppModule {}
+```
+
+`MemoryCacheStore` stores values by reference by default for maximum speed. Pass `clone: true` if you want `structuredClone` isolation on every `set()` / `get()`.
+
+---
+
+## Service-Level Caching & Invalidation (`CacheService`)
+
+When you want to cache data inside a service (shared across routes, expensive DB queries, or third-party API calls) or invalidate cached HTTP responses on writes, inject `CacheService` directly (no decorator needed for the default cache):
+
+```ts
+import { Injectable } from "modwire";
+import { CacheService } from "modwire/cache";
 
 @Injectable()
 export class NotesService {
@@ -25,24 +72,12 @@ export class NotesService {
   async update(id: string, title: string) {
     const updated = await this.saveToDb(id, title);
     await this.cache.del(`note:${id}`);
+    // Or invalidate HTTP cacheMiddleware entries by prefix:
+    // await this.cache.clear("http:GET:/notes");
     return updated;
   }
 }
-
-@Module({
-  imports: [
-    CacheModule.forRoot({
-      global: true,      // available to all modules without re-importing
-      ttlMs: 60_000,     // default TTL (60s)
-      maxEntries: 5_000, // bounded LRU cap (default: 1000)
-    }),
-  ],
-  providers: [NotesService],
-})
-export class AppModule {}
 ```
-
-`MemoryCacheStore` stores values by reference by default for maximum speed. Pass `clone: true` if you want `structuredClone` isolation on every `set()` / `get()`.
 
 ---
 
