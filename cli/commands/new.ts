@@ -3,13 +3,18 @@ import path from "node:path";
 import { writeGeneratedFiles } from "../generators/fs-writer.ts";
 import { toKebabCase } from "../generators/naming.ts";
 import { renderNewProjectFiles } from "../generators/templates.ts";
-import { detectPackageManager, spawnManagedProcess } from "./runtime.ts";
+import {
+  resolvePackageManager,
+  spawnManagedProcess,
+  type PackageManager,
+} from "./runtime.ts";
 
 export interface NewCommandOptions {
   readonly cwd: string;
   readonly name?: string;
   readonly dir?: string;
   readonly local?: string;
+  readonly pm?: string;
   readonly noDocs?: boolean;
   readonly skipInstall?: boolean;
   readonly dryRun?: boolean;
@@ -36,6 +41,18 @@ export async function runNewCommand(options: NewCommandOptions): Promise<number>
     return 1;
   }
 
+  let pm: PackageManager;
+  try {
+    pm = await resolvePackageManager({
+      cwd: options.cwd,
+      explicitPm: options.pm,
+      interactive: !options.dryRun,
+    });
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    return 1;
+  }
+
   const localRoot = options.local
     ? path.resolve(options.cwd, options.local)
     : undefined;
@@ -49,6 +66,7 @@ export async function runNewCommand(options: NewCommandOptions): Promise<number>
     modwireDep,
     modwireCliDep,
     includeDocs: !options.noDocs,
+    packageManager: pm,
   });
 
   await writeGeneratedFiles(files, {
@@ -56,8 +74,6 @@ export async function runNewCommand(options: NewCommandOptions): Promise<number>
     dryRun: options.dryRun,
     force: options.force,
   });
-
-  const pm = detectPackageManager(options.cwd);
 
   if (!options.dryRun && !options.skipInstall) {
     console.log(`\nInstalling dependencies in ${targetDir} using ${pm}...`);
