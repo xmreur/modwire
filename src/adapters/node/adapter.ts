@@ -93,7 +93,9 @@ export async function serve(
     void (async () => {
       try {
         const fetchReq = toFetchRequest(req, origin);
-        const fetchRes = await app.fetch(fetchReq);
+        const fetchRes = await app.fetch(fetchReq, {
+          remoteAddress: req.socket.remoteAddress,
+        });
         await writeFetchResponse(fetchRes, res);
       } catch {
         if (!res.headersSent) {

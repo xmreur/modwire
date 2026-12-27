@@ -588,7 +588,10 @@ export class App {
   /**
    * Portable Web Fetch API entry point.
    */
-  async fetch(request: Request): Promise<Response> {
+  async fetch(
+    request: Request,
+    info?: { readonly remoteAddress?: string },
+  ): Promise<Response> {
     if (!this.initialized || !this.routeTable || !this.container) {
       throw new ModwireError(
         "APP_NOT_INITIALIZED",
@@ -665,6 +668,7 @@ export class App {
         const ctx = new RequestContext({
           request,
           method,
+          ip: info?.remoteAddress,
           url,
           params: {},
           config: this.config,
@@ -719,6 +723,7 @@ export class App {
       const ctx = new RequestContext({
         request,
         method,
+        ip: info?.remoteAddress,
         url,
         params: {},
         config: this.config,
@@ -756,6 +761,7 @@ export class App {
     const ctx = new RequestContext({
       request,
       method,
+      ip: info?.remoteAddress,
       url,
       params: match.params,
       config: this.config,

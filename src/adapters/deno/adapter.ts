@@ -13,7 +13,10 @@ interface DenoHttpServer {
 interface DenoGlobal {
   serve(
     options: { port?: number; hostname?: string; signal?: AbortSignal },
-    handler: (request: Request) => Response | Promise<Response>,
+    handler: (
+      request: Request,
+      info?: { readonly remoteAddr?: { readonly hostname?: string } },
+    ) => Response | Promise<Response>,
   ): DenoHttpServer;
   addSignalListener?(signal: string, handler: () => void): void;
   removeSignalListener?(signal: string, handler: () => void): void;
@@ -43,7 +46,8 @@ export async function serve(
 
   const server = deno.serve(
     { port, hostname, signal: controller.signal },
-    (request) => app.fetch(request),
+    (request, info) =>
+      app.fetch(request, { remoteAddress: info?.remoteAddr?.hostname }),
   );
 
   const actualPort = server.addr.port;

@@ -34,8 +34,10 @@ export async function serve(
     hostname: options.hostname ?? "127.0.0.1",
     development: options.development ?? isDevMode(),
     idleTimeout: options.idleTimeout,
-    fetch(request) {
-      return app.fetch(request);
+    fetch(request, srv) {
+      return app.fetch(request, {
+        remoteAddress: srv.requestIP(request)?.address,
+      });
     },
   });
 

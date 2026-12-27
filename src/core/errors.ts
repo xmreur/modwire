@@ -191,8 +191,9 @@ export class TooManyRequestsError extends HttpError {
     message = "Too many requests",
     details: unknown = null,
     code = "TOO_MANY_REQUESTS",
+    headers?: Readonly<Record<string, string>>,
   ) {
-    super(429, code, message, { details });
+    super(429, code, message, { details, headers });
   }
 }
 
