@@ -1,19 +1,32 @@
 # Modwire
 
-A modular, explicit, high-performance TypeScript backend framework built around a portable Fetch API core (`app.fetch(request): Promise<Response>`), zero-dependency constructor dependency injection, a single unified middleware pipeline, and automatic OpenAPI 3.1 generation powered by TypeScript 7.
+A modular, explicit, high-performance TypeScript backend framework built around a **portable Fetch API core** (`app.fetch(request): Promise<Response>`), **zero-dependency constructor dependency injection**, a **single unified middleware pipeline**, and **automatic OpenAPI 3.1 generation** powered by TypeScript 7.
 
-## Features
+## Why Modwire?
 
-- **Portable Fetch Core**: Zero runtime-specific APIs in core (`App.fetch(request)` works in tests without starting a server; Bun server adapter lives in `modwire/adapters/bun`).
-- **Explicit Module Architecture**: Compose features via `@Module({ imports, controllers, providers, exports, prefix, middleware })` with strict visibility boundaries and circular dependency detection.
-- **Controller-Only Routing**: `@Controller()`, `@Get`, `@Post`, `@Put`, `@Patch`, `@Delete`, `@Options`, `@Head`, `@HttpCode`, `@Header`, and parameter decorators (`@Param`, `@Query`, `@Body`, `@Headers`, `@Cookies`, `@Ctx`, `@Req`) backed by an internal segment radix tree.
-- **Dependency Injection**: `singleton`, `request`, and `transient` scopes with transitive scope-compatibility enforcement, `createToken<T>()`, `@Injectable()`, `@Inject()`, `@Optional()`, `useClass` / `useValue` / `useFactory` / `useExisting`, and lifecycle hooks (`OnModuleInit`, `OnModuleDestroy`, `OnApplicationShutdown`) — **without** `reflect-metadata`.
-- **Unified Middleware Pipeline**: Predictable onion-model execution (`App → Module → Controller → Handler`).
-- **Automatic OpenAPI 3.1**: Native TypeScript 7 (`typescript/async`) static analyzer extracts routes, nested/nullable/union/recursive schemas, JSDoc comments, and standardized `FrameworkError` responses automatically.
-- **Official CLI (`modwire` / `mw`)**: `check`, `openapi`, `build`, `run`, and `dev`.
-- **Extensible & Modular**: Plugin API (`providers`, `middleware`, `onInit`, `extendOpenApi`, `onClose`), Standard Schema v1 validation (+ zero-dep JSON Schema validator), and built-in `ConfigService`, `ConsoleLogger`, CORS, security headers, and rate limiting.
+- **Zero runtime dependencies**: No `reflect-metadata`, no third-party routers, no heavy runtime bloat.
+- **Portable Fetch API core**: Core modules run anywhere Web Fetch APIs exist (`Request`, `Response`, `Headers`, `URL`, `ReadableStream`). Runtime-specific HTTP servers live in separate adapters (`bun`, `node`, `deno`).
+- **Explicit module architecture**: Compose features with `@Module()` using strict visibility boundaries, re-exports, opt-in `global: true` modules, cascading prefixes/middleware, and compile-time circular dependency detection.
+- **Controller-only routing**: `@Controller()` + HTTP method decorators compiled into an internal segment radix tree (`static > :param > *wildcard`) with `HEAD` fallback and automatic `404`/`405` responses.
+- **Strict DI & full lifecycle**: `singleton`, `request`, and `transient` scopes with transitive scope compatibility checks, `createToken<T>()`, `@Inject()`, `@Optional()`, and `OnModuleInit` / `OnModuleDestroy` (including per-request cleanup for request-scoped instances) / `OnApplicationShutdown`.
+- **Single unified middleware pipeline**: Predictable onion-model execution (`App → Module → Controller → Route → Handler`) supporting both function `Middleware` and DI class `ModwireMiddleware`, plus typed `RequestContextExtensions` via `ctx.set()` and auto-generated `.modwire/context.d.ts`.
+- **Automatic OpenAPI 3.1 & Scalar UI**: Native TypeScript 7 (`typescript/async`) static analyzer extracts routes, nested/union/recursive schemas, JSDoc, thrown `HttpError`/`AppError` responses, and `securitySchemes` automatically — with zero TS compiler needed in production.
+- **Built-in database & security primitives**: `modwire/database` (NeoORM, Prisma, Drizzle, TypeORM, Bun native SQL/SQLite), bounded request body limits (`@BodyLimit`, `413 PayloadTooLargeError`), hardened CORS, rate limiting, `ConfigService`, `ConsoleLogger`, and Standard Schema v1 + JSON Schema 2020-12 validation.
+- **Portable CLI (`modwire-cli`)**: Works on Node.js 22+, Bun, and Deno — `new`, `generate` (`g`), `dev`, `check`, `openapi`, `build`, `run`.
 
 ## Quick Start
+
+```bash
+# Install the CLI globally (or locally with your preferred package manager)
+bun add -g modwire-cli   # or: npm i -g modwire-cli / pnpm add -g modwire-cli
+
+# Scaffold a new project (prompts for bun / pnpm / yarn / npm)
+modwire new my-api
+cd my-api
+bun run dev
+```
+
+Or wire an app manually:
 
 ```ts
 import {
@@ -58,20 +71,23 @@ class UsersService {
   }
 }
 
-@Controller("/users")
+@Controller("/")
 class UsersController {
   constructor(private readonly users: UsersService) {}
 
+  /** List all users */
   @Get("/")
   findAll(): User[] {
     return this.users.findAll();
   }
 
+  /** Fetch a user by ID */
   @Get("/:id")
   findOne(@Param("id") id: string): User {
     return this.users.findOne(id);
   }
 
+  /** Create a new user */
   @Post("/")
   @HttpCode(201)
   create(@Body() body: { name: string }): User {
@@ -80,8 +96,14 @@ class UsersController {
 }
 
 @Module({
+  prefix: "/users",
   controllers: [UsersController],
   providers: [UsersService],
+})
+class UsersModule {}
+
+@Module({
+  imports: [UsersModule],
 })
 class AppModule {}
 
@@ -98,37 +120,47 @@ async function bootstrap() {
 bootstrap();
 ```
 
-## CLI (`modwire-cli`)
+Open `http://127.0.0.1:3000/docs` for interactive Scalar API docs and `http://127.0.0.1:3000/openapi.json` for the generated OpenAPI 3.1 spec.
 
-The CLI is packaged separately as `modwire-cli` (providing `modwire` and `mw` binaries):
+## Packages & Subpath Exports
 
-```bash
-bun add -d modwire-cli   # or: bun add -g modwire-cli
-```
+| Import | Purpose |
+| --- | --- |
+| `modwire` | Core runtime (`App`, `ModwireFactory`, `RequestContext`, decorators, DI, validation, testing, config, logging, security, OpenAPI) |
+| `modwire/database` | Portable DI database module (`Database`, `DatabaseModule`, `@InjectDb`, `PrismaAdapter`, `DrizzleAdapter`, `TypeOrmAdapter`) |
+| `modwire/database/bun` | Zero-dependency Bun native drivers (`BunSqlDriver`, `BunSqliteDriver`) |
+| `modwire/adapters/bun` | Bun HTTP server adapter (`Bun.serve`) |
+| `modwire/adapters/node` | Node.js HTTP server adapter (`node:http`) |
+| `modwire/adapters/deno` | Deno HTTP server adapter (`Deno.serve`) |
+| `modwire-cli` | Standalone CLI (`modwire` / `mw`) for scaffolding, code generation, dev server, TypeScript 7 OpenAPI analysis, and builds |
 
-```bash
-# Project & Code Generation
-modwire new my-app                           # Scaffold a new Modwire project
-modwire g module auth                        # Generate a @Module()
-modwire g controller users                   # Generate a @Controller() + test
-modwire g provider audit --scope request     # Generate an @Injectable() service
-modwire g middleware timing                  # Generate a Middleware
-modwire g resource products                  # Generate full CRUD module (types, service, controller, module, test)
+## Documentation
 
-# Development, Checking, OpenAPI & Build
-modwire check                                # Type-check and validate decorators/metadata
-modwire openapi --out openapi.json           # Generate OpenAPI 3.1 spec + .modwire/metadata.json
-modwire dev                                  # Watch source files, regenerate metadata, and restart
-modwire build                                # Extract metadata and bundle for production in dist/
-modwire run                                  # Start the application
-```
+| Guide | Topics Covered |
+| --- | --- |
+| [Getting Started](docs/getting-started.md) | Installation, `modwire new`, project layout, `modwire dev`, generating resources & sub-modules, production builds |
+| [Architecture](docs/architecture.md) | Portable Fetch core, 6-stage lifecycle, segment radix tree routing, compile-time metadata flow |
+| [Modules & Dependency Injection](docs/modules-and-di.md) | `@Module()`, visibility & `global: true`, provider types, scopes, `createToken()`, lifecycle hooks (singleton & request) |
+| [Controllers, Routing & HTTP](docs/controllers-and-http.md) | `@Controller()`, route/param decorators, response normalization, cookies, `maxBodyBytes`, `@BodyLimit()`, `ctx.bodyStream()` |
+| [Middleware & Request Context](docs/middleware-and-context.md) | Unified pipeline, function vs DI class middleware, `RequestContext` API, typed `ctx.set()` / `.modwire/context.d.ts` |
+| [Errors, Security, Config & Logging](docs/errors-and-security.md) | Standardized errors, `AppError`, CORS, security headers, rate limiting, `ConfigService`, `ConsoleLogger`, dev logging |
+| [OpenAPI 3.1 & Validation](docs/openapi-and-validation.md) | TS 7 static analysis, auto error & security inference, Scalar UI, Standard Schema v1, JSON Schema 2020-12, `autoCoerce`, `autoValidate` |
+| [Database Module](docs/database.md) | `DatabaseModule.forRoot()`, `@InjectDb()`, NeoORM, Prisma, Drizzle, TypeORM, Bun SQL/SQLite drivers, `ping()`, retries |
+| [Testing & Plugins](docs/testing-and-plugins.md) | `app.fetch()`, `Test.createTestingModule()`, `.overrideProvider()`, adapter testing, `ModwirePlugin` |
+| [CLI Reference](docs/cli.md) | All `modwire` / `mw` commands, schematics, auto-wiring, multi-runtime support, flags |
+| [Runtime Adapters & Deployment](docs/adapters-and-deployment.md) | `ModwireFactory`, Bun/Node/Deno adapters, custom `ServerAdapter`, edge Fetch, production bundling, graceful shutdown |
+| [Roadmap](docs/roadmap.md) | Shipped capabilities and planned modular extensions |
 
-## Development Scripts
+## Development Scripts (Contributing)
 
 ```bash
 bun test                               # Run unit, integration, OpenAPI, and CLI tests
-bun run typecheck                      # Run strict TypeScript 7 type checking
-bun run lint                           # Lint all files
-bun run examples/basic-app.ts          # Run basic example
-bun run tests/benchmarks/http.bench.ts # Run HTTP throughput benchmark
+bun run typecheck                      # Strict TypeScript 7 type check
+bun run lint                           # Lint all source and test files
+bun run build                          # Build dist/ and cli/dist/
+bun run tests/benchmarks/http.bench.ts # HTTP throughput benchmark
 ```
+
+## License
+
+MIT

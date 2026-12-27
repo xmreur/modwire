@@ -1,23 +1,23 @@
 # Roadmap
 
-## Completed (v0.1 Foundation)
+## Shipped (v0.1 Foundation)
 
-- Core portable Fetch runtime (`App`, `ModwireFactory`, `RequestContext`, lifecycle hooks)
-- Explicit `@Module()` graph with visibility boundaries, re-exports, and prefix/middleware cascading
-- `@Controller()` routing on an internal segment radix tree (all 7 HTTP methods, `HEAD` fallback, `404`/`405`)
-- Constructor DI (`singleton`, `request`, `transient`) with zero `reflect-metadata` dependency and scope compatibility enforcement
-- Unified middleware pipeline (`App → Module → Controller → Route → Handler`) with class-based DI middleware
-- Official `modwire-cli` (`new`, `generate`/`g` with `@Module()` auto-wiring, `dev` with TS 7 `Snapshot.update()`, `check`, `openapi`, `build`, `run`)
-- Automatic OpenAPI 3.1 generation (interprocedural controller/service/middleware error scanning + built-in Scalar UI)
-- Runtime adapters for Bun, Node.js, and Deno
-- Standard Schema v1 validation, `autoCoerce`, `autoValidate`, `Test.createTestingModule()`, plugins, and built-in `Config`, `Logger`, and `Security` utilities
-- Modular `modwire/database` (NeoORM default integration, ORM pass-through, multi-connection tokens, health checks) and `modwire/database/bun` (`BunSqlDriver` & `BunSqliteDriver`)
+- **Portable Fetch Core**: `App`, `ModwireFactory`, `RequestContext`, lazy bounded body parsing (`maxBodyBytes`, `@BodyLimit`, `ctx.bodyStream()`, `413 PayloadTooLargeError`), and multi-cookie preservation (`getSetCookie()`).
+- **Explicit Module Graph**: `@Module()` with strict visibility boundaries, module re-exports, opt-in `global: true` modules, and cascading prefixes & middleware.
+- **Controller-Only Routing**: Internal segment radix tree (`static > :param > *wildcard`), all 7 HTTP methods, `HEAD` fallback, `404`/`405`, and order-independent decorators.
+- **Zero-Dependency Constructor DI**: `singleton`, `request`, and `transient` scopes, transitive scope-compatibility enforcement, `createToken<T>()`, `@Inject()`, `@Optional()`, and full lifecycle hooks (`OnModuleInit`, `OnModuleDestroy` for both singletons and request-scoped instances, `OnApplicationShutdown`).
+- **Unified Middleware & Typed Context**: `App → Module → Controller → Route → Handler` pipeline, function `Middleware` & DI class `ModwireMiddleware`, `ctx.set()`/`ctx.get()` with protected-key guards, `RequestContextExtensions`, and auto-generated `.modwire/context.d.ts`.
+- **Portable `modwire-cli` (Node.js 22+, Bun, Deno)**: `new` (interactive PM selection + runtime-tailored templates), `generate` (`g`) with `@Module()` auto-wiring and plug-and-play sub-module nesting (`mw g res auth/sessions`), `dev` (TS 7 `Snapshot.update()` + clean `Ctrl-C` shutdown), `check`, `openapi`, `build`, and `run`.
+- **Automatic OpenAPI 3.1 & Validation**: TypeScript 7 static analyzer with interprocedural error & auth `securitySchemes` inference, built-in Scalar `/docs`, Standard Schema v1 support, full JSON Schema 2020-12 validator, `autoCoerce`, and `autoValidate`.
+- **Security, Config, Logging & Testing**: Hardened CORS (`credentials: true` explicit-origin check), security headers, socket-IP rate limiting (`trustProxy` + `Retry-After`/`X-RateLimit-*` on 429), `ConfigService`, `ConsoleLogger`, built-in dev logging, `Test.createTestingModule().overrideProvider()`, and `ModwirePlugin`.
+- **Database Module (`modwire/database` & `modwire/database/bun`)**: `DatabaseModule.forRoot()` / `forRootAsync()`, `@InjectDb()`, NeoORM first-class support, `PrismaAdapter`, `DrizzleAdapter`, `TypeOrmAdapter`, `BunSqlDriver`, `BunSqliteDriver` (WAL/foreignKeys/busyTimeout, concurrent transaction serialization, nested savepoints), `ping(timeoutMs)`, and startup `retry` backoff.
+- **Runtime Adapters**: `modwire/adapters/bun`, `modwire/adapters/node`, and `modwire/adapters/deno`.
 
-## Planned Future Modules
+## Planned Modular Extensions
 
-These official modular packages are intentionally deferred beyond the core framework release so the core stays lean and zero-dependency:
+These official optional modules are planned outside core so `modwire` remains lean and zero-dependency:
 
-- **Caching**: Pluggable cache module (in-memory LRU, Redis)
-- **Queues**: Background job queues & workers
-- **Events**: Typed in-process & distributed event bus
-- **WebSockets**: First-class WebSocket gateways built on runtime adapters
+- **Caching (`modwire/cache`)**: Pluggable cache module (in-memory LRU, Redis)
+- **Queues (`modwire/queues`)**: Background job queues & workers
+- **Events (`modwire/events`)**: Typed in-process & distributed event bus
+- **WebSockets (`modwire/ws`)**: First-class WebSocket gateways built on runtime adapters

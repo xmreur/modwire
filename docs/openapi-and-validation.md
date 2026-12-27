@@ -1,20 +1,147 @@
-# Automatic OpenAPI 3.1 & Validation
+# OpenAPI 3.1 & Validation
 
-## How OpenAPI 3.1 Generation Works
+Modwire pairs **compile-time TypeScript 7 OpenAPI 3.1 generation** with **runtime Standard Schema v1 and JSON Schema 2020-12 validation**, keeping your API documentation and runtime behavior in sync without runtime TypeScript overhead.
 
-`modwire-cli` uses TypeScript 7's native Go-backed compiler API (`typescript/async`) to inspect your `@Module()`, `@Controller()`, route, parameter, and `@UseMiddleware()` declarations and emit `.modwire/metadata.json`.
+## Automatic OpenAPI 3.1 Generation
 
-It automatically infers:
-- Path, query, header, cookie, and `@Body()` request schemas
-- Awaited handler return types (`Promise<T>` unwrapped; `void` → `204`)
-- Named reusable components (`#/components/schemas/*`) including nested objects, arrays, tuples, optional/nullable properties, unions, enums, and recursive types
-- JSDoc summaries and descriptions
-- Standardized `FrameworkError` responses (`400`, `404`, `500`) plus interprocedurally scanned `HttpError` and custom `AppError` throws across controllers, services, and middleware
+`modwire-cli` uses TypeScript 7's native async compiler API (`typescript/async`) to inspect your entry app (`src/main.ts` by default) and emit `.modwire/metadata.json`.
 
-Optional escape hatches (`@ApiOperation()`, `@ApiResponse()`) are available for edge cases such as handlers returning raw `Response` objects.
+### What Is Inferred Automatically
 
-## Runtime Coercion & Validation
+- **Routes & Prefixes**: `@Module({ prefix })`, `@Controller()`, HTTP method decorators, `setGlobalPrefix()` / `App({ prefix })`, and `@HttpCode()`.
+- **Parameters & Request Bodies**: `@Param`, `@Query`, `@Headers`, `@Cookies`, and `@Body()` types (including optionality).
+- **Responses**: Awaited return types (`Promise<T>` unwrapped; `void` / `undefined` → `204 No Content`).
+- **Reusable Schemas (`components.schemas`)**: Named interfaces/types, nested objects, arrays, tuples (`prefixItems`), optional & nullable properties, unions (`anyOf`), enums, literal constants, and recursive types.
+- **JSDoc Documentation**: Method JSDoc comments become OpenAPI `summary` / `description`; property JSDoc populates schema descriptions.
+- **Interprocedural Error Responses**: `ProjectAnalyzer` follows controller → service → helper calls **and** attached middleware (`@Module`, `@Controller`, `@UseMiddleware`) to automatically document thrown `HttpError` (`400`, `401`, `403`, `404`, `409`, `413`, `422`, `429`, `500`) and custom `AppError` subclasses alongside standardized `FrameworkError` schemas.
+- **Automatic Auth Security Schemes**: Scanning attached middleware automatically detects `bearerAuth`, `basicAuth`, `apiKeyAuth`, and `cookieAuth`, populating `components.securitySchemes` and per-operation `security` requirements.
+- **Accurate Diagnostics**: Unsupported or ambiguous constructs (such as returning a raw Fetch `Response` without `@ApiResponse()`) report an `AnalyzerDiagnostic` warning rather than emitting misleading schemas.
 
-- **Explicit Standard Schema v1 validation**: Pass any Standard Schema v1 validator (Zod, Valibot, ArkType, or Modwire's built-in `createJsonSchemaValidator()`) to `@Body(schema)`, `@Query("page", schema)`, or `@Param("id", schema)`. Validation failures return a standardized `422 VALIDATION_ERROR`.
-- **Automatic coercion (`autoCoerce`)**: Enabled by default when metadata is loaded — coerces numeric and boolean `@Param`/`@Query`/`@Headers`/`@Cookies` values from strings (returning `400 INVALID_PARAMETER` on invalid input).
-- **Metadata auto-validation (`autoValidate: true`)**: Validates `@Body()` and required parameters directly against `.modwire/metadata.json` schemas (including `$ref` resolution) without extra schema libraries.
+### Serving `/openapi.json` & Built-in Scalar `/docs`
+
+```ts
+const app = await ModwireFactory.create(AppModule, {
+  openapi: {
+    title: "Orders API",
+    version: "1.0.0",
+    description: "Production orders service",
+    path: "/openapi.json", // default
+    docs: true,            // serves Scalar UI at /docs (or pass { path: "/reference", theme: "purple" })
+  },
+});
+```
+
+Both `/openapi.json` and `/docs` run through app-level middleware so `enableCors()` and `enableSecurityHeaders()` apply cleanly.
+
+### Optional Escape Hatches (`@ApiOperation`, `@ApiResponse`)
+
+Use escape-hatch decorators only when TypeScript types alone cannot express the contract (e.g. a handler returning a raw `Response`):
+
+```ts
+import { ApiOperation, ApiResponse, Controller, Get } from "modwire";
+
+@Controller("/files")
+export class FilesController {
+  @Get("/export")
+  @ApiOperation({
+    summary: "Download CSV export",
+    tags: ["Exports"],
+    deprecated: false,
+  })
+  @ApiResponse(200, {
+    description: "CSV file stream",
+    contentType: "text/csv",
+    schema: { type: "string" },
+  })
+  exportCsv(): Response {
+    return new Response("id,name\n1,Ada\n", {
+      headers: { "content-type": "text/csv" },
+    });
+  }
+}
+```
+
+---
+
+## Runtime Validation & Coercion
+
+### 1. Explicit Standard Schema v1 Validation (Zod, Valibot, ArkType, etc.)
+
+Pass any [Standard Schema v1](https://github.com/standard-schema/standard-schema) (`~standard`) schema directly to `@Body()`, `@Param()`, `@Query()`, `@Headers()`, or `@Cookies()`:
+
+```ts
+import { Body, Controller, Post, Query } from "modwire";
+import { z } from "zod";
+
+const createTaskSchema = z.object({
+  name: z.string().min(1).max(120),
+  priority: z.enum(["low", "medium", "high"]).default("medium"),
+});
+
+const pageSchema = z.coerce.number().int().positive();
+
+@Controller("/tasks")
+export class TasksController {
+  @Post("/")
+  create(@Body(createTaskSchema) body: z.infer<typeof createTaskSchema>) {
+    return { created: body };
+  }
+
+  @Get("/")
+  list(@Query("page", pageSchema) page: number) {
+    return { page };
+  }
+}
+```
+
+Validation failures return `422 Unprocessable Entity` with code `"VALIDATION_ERROR"` and structured `{ source, issues: [{ message, path }] }` details.
+
+### 2. Zero-Dependency JSON Schema 2020-12 Validator (`createJsonSchemaValidator`)
+
+Validate without installing Zod/Valibot using Modwire's built-in Standard Schema v1 wrapper:
+
+```ts
+import { Body, Controller, createJsonSchemaValidator, Post } from "modwire";
+
+const createUserSchema = createJsonSchemaValidator<{
+  email: string;
+  age: number;
+}>({
+  type: "object",
+  additionalProperties: false,
+  required: ["email", "age"],
+  properties: {
+    email: { type: "string", format: "email", minLength: 5, maxLength: 120 },
+    age: { type: "integer", minimum: 18, maximum: 120 },
+  },
+});
+
+@Controller("/users")
+export class UsersController {
+  @Post("/")
+  create(@Body(createUserSchema) body: { email: string; age: number }) {
+    return body;
+  }
+}
+```
+
+**Supported JSON Schema keywords:**
+- **Core**: `$ref` (`#/components/schemas/*`), `type` (including `integer` and type arrays), `enum`, `const`, `anyOf`, `oneOf`, `allOf`
+- **Strings**: `minLength`, `maxLength`, `pattern`, `format` (`date-time`, `date`, `time`, `email`, `uuid`, `uri`/`url`, `ipv4`, `ipv6`, `byte`)
+- **Numbers**: `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`
+- **Arrays**: `items`, `prefixItems` (tuples), `minItems`, `maxItems`, `uniqueItems`
+- **Objects**: `required`, `properties`, `minProperties`, `maxProperties`, `additionalProperties` (`false` or schema)
+
+### 3. Automatic Coercion (`autoCoerce`) & Metadata Validation (`autoValidate`)
+
+When `.modwire/metadata.json` is loaded:
+
+- **`autoCoerce`** (default: `true`): Automatically coerces string `@Param`, `@Query`, `@Headers`, and `@Cookies` values to `number` / `integer` / `boolean` matching their TypeScript type (`400 INVALID_PARAMETER` on invalid values).
+- **`autoValidate`** (default: `false`): Validates `@Body()` and required parameters automatically against `.modwire/metadata.json` schemas (including `$ref` resolution) without attaching manual validators:
+
+```ts
+const app = await ModwireFactory.create(AppModule, {
+  autoCoerce: true,
+  autoValidate: true,
+});
+```
