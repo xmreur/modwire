@@ -8,6 +8,7 @@ import {
   renderProviderFiles,
   renderResourceFiles,
 } from "../generators/templates.ts";
+import { isInteractiveTerminal, promptYesNo } from "./runtime.ts";
 
 export type SchematicKind =
   | "module"
@@ -38,6 +39,7 @@ export interface GenerateCommandOptions {
   readonly basePath?: string;
   readonly scope?: string;
   readonly asClass?: boolean;
+  readonly crud?: boolean;
   readonly flat?: boolean;
   readonly noSpec?: boolean;
   readonly skipImport?: boolean;
@@ -89,9 +91,19 @@ export async function runGenerateCommand(
     case "middleware":
       files = [renderMiddlewareFile(names, { asClass: options.asClass, scope })];
       break;
-    case "resource":
-      files = renderResourceFiles(names, includeSpec);
+    case "resource": {
+      const includeCrud =
+        options.crud !== undefined
+          ? options.crud
+          : !options.dryRun && isInteractiveTerminal()
+            ? await promptYesNo(
+                "Would you like to generate CRUD entry points?",
+                true,
+              )
+            : true;
+      files = renderResourceFiles(names, includeSpec, includeCrud);
       break;
+    }
   }
 
   await writeGeneratedFiles(files, {

@@ -320,9 +320,74 @@ export const ${names.camel}Middleware: Middleware = async (ctx, next) => {
 export function renderResourceFiles(
   names: GeneratedNames,
   includeSpec: boolean,
+  includeCrud = true,
 ): GeneratedFile[] {
   const entity = names.singularPascal;
   const routePath = names.kebab;
+
+  if (!includeCrud) {
+    const serviceFile: GeneratedFile = {
+      path: path.join(names.dirPath, `${names.kebab}.service.ts`),
+      content: `import { Injectable } from "modwire";
+
+@Injectable()
+export class ${names.pascal}Service {}
+`,
+    };
+
+    const controllerFile: GeneratedFile = {
+      path: path.join(names.dirPath, `${names.kebab}.controller.ts`),
+      content: `import { Controller } from "modwire";
+import { ${names.pascal}Service } from "./${names.kebab}.service.ts";
+
+@Controller("/")
+export class ${names.pascal}Controller {
+  constructor(private readonly ${names.camel}: ${names.pascal}Service) {}
+}
+`,
+    };
+
+    const moduleFile: GeneratedFile = {
+      path: path.join(names.dirPath, `${names.kebab}.module.ts`),
+      content: `import { Module } from "modwire";
+import { ${names.pascal}Controller } from "./${names.kebab}.controller.ts";
+import { ${names.pascal}Service } from "./${names.kebab}.service.ts";
+
+@Module({
+  prefix: "/${routePath}",
+  controllers: [${names.pascal}Controller],
+  providers: [${names.pascal}Service],
+  exports: [${names.pascal}Service],
+})
+export class ${names.pascal}Module {}
+`,
+    };
+
+    const files: GeneratedFile[] = [serviceFile, controllerFile, moduleFile];
+    if (includeSpec) {
+      files.push({
+        path: path.join(names.dirPath, `${names.kebab}.test.ts`),
+        content: `import { describe, expect, test } from "bun:test";
+import { App } from "modwire";
+import { ${names.pascal}Module } from "./${names.kebab}.module.ts";
+import { ${names.pascal}Service } from "./${names.kebab}.service.ts";
+
+describe("${names.pascal}Module", () => {
+  test("initializes cleanly", async () => {
+    const app = new App({ module: ${names.pascal}Module });
+    await app.init();
+
+    const service = app.get(${names.pascal}Service, ${names.pascal}Module);
+    expect(service).toBeInstanceOf(${names.pascal}Service);
+
+    await app.close();
+  });
+});
+`,
+      });
+    }
+    return files;
+  }
 
   const typesFile: GeneratedFile = {
     path: path.join(names.dirPath, `${names.kebab}.types.ts`),

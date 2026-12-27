@@ -123,7 +123,7 @@ export async function promptForPackageManager(): Promise<PackageManager> {
   }
 }
 
-function isInteractiveTerminal(): boolean {
+export function isInteractiveTerminal(): boolean {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
   if (
     process.env.CI ||
@@ -134,6 +134,32 @@ function isInteractiveTerminal(): boolean {
     return false;
   }
   return true;
+}
+
+/**
+ * Prompts the user with a yes/no question in an interactive terminal.
+ */
+export async function promptYesNo(
+  question: string,
+  defaultYes = true,
+): Promise<boolean> {
+  const hint = defaultYes ? "(Y/n)" : "(y/N)";
+  const rl = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
+  try {
+    const answer = (await rl.question(`${question} ${hint}: `))
+      .trim()
+      .toLowerCase();
+    if (answer === "") return defaultYes;
+    if (answer === "y" || answer === "yes") return true;
+    if (answer === "n" || answer === "no") return false;
+    return defaultYes;
+  } finally {
+    rl.close();
+  }
 }
 
 /**

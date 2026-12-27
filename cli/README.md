@@ -29,7 +29,8 @@ modwire g controller users                     # @Controller() + test
 modwire g provider audit --scope request       # @Injectable() service + test
 modwire g middleware timing                    # Function Middleware
 modwire g middleware auth-guard --class        # DI class ModwireMiddleware
-modwire g resource orders                      # Full CRUD module (prefix: "/orders")
+modwire g resource orders                      # Resource module (prompts for CRUD entry points)
+modwire g resource auth --no-crud              # Minimal resource module without CRUD boilerplate
 modwire g resource auth/sessions               # Nested sub-module auto-wired into AuthModule
 ```
 
@@ -53,6 +54,7 @@ modwire run [--entry src/main.ts]              # Prepare metadata and execute th
 | `--pm <bun\|pnpm\|yarn\|npm>` | Package manager for `new` (skips interactive prompt) |
 | `--scope <singleton\|request\|transient>` | DI scope for `g provider` / `g middleware --class` |
 | `--class` | Generate a DI class middleware (`implements ModwireMiddleware`) |
+| `--crud` / `--no-crud` | Generate or skip CRUD entry points for `g resource` (skips interactive prompt) |
 | `--flat` | Generate files directly in `--path` without a subfolder |
 | `--no-spec` | Skip generating test files |
 | `--skip-import` | Skip auto-wiring into the nearest `@Module()` |
