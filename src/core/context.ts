@@ -73,6 +73,7 @@ export const PROTECTED_CONTEXT_KEYS: ReadonlySet<string> = new Set<string>([
   "empty",
   "container",
   "ownerModule",
+  "maxBodyBytes",
   "requestContainer",
   "createRequestContainer",
   "_url",
@@ -86,15 +87,22 @@ export const PROTECTED_CONTEXT_KEYS: ReadonlySet<string> = new Set<string>([
   "prototype",
 ]);
 
-/**
- * Augment this interface (manually or via auto-generated `.modwire/context.d.ts`)
- * to type custom properties attached to `RequestContext` by middleware.
- */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface RequestContextExtensions {}
+declare global {
+  /**
+   * Augment this interface (manually or via auto-generated `.modwire/context.d.ts`)
+   * to type custom properties attached to `RequestContext` by middleware.
+   *
+   * Declared globally so augmentation merges reliably across both `src/` and
+   * compiled `dist/` re-exports in TypeScript.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+  interface ModwireContextExtensions {}
+}
+
+export type RequestContextExtensions = ModwireContextExtensions;
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unsafe-declaration-merging
-export interface RequestContext extends RequestContextExtensions {}
+export interface RequestContext extends ModwireContextExtensions {}
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
 export class RequestContext {
@@ -239,9 +247,9 @@ export class RequestContext {
    * Rejects protected framework properties (`request`, `headers`, `params`, etc.) at both
    * compile time and runtime.
    */
-  set<K extends keyof RequestContextExtensions>(
+  set<K extends keyof ModwireContextExtensions>(
     key: K,
-    value: RequestContextExtensions[K],
+    value: ModwireContextExtensions[K],
   ): this;
   set<K extends string>(
     key: K extends ProtectedContextKey ? never : K,
@@ -262,10 +270,10 @@ export class RequestContext {
   /**
    * Reads a custom property previously attached via `ctx.set()` or direct assignment.
    */
-  get<K extends keyof RequestContextExtensions>(
+  get<K extends keyof ModwireContextExtensions>(
     key: K,
-  ): RequestContextExtensions[K];
-  get<T = unknown>(key: string): T | undefined;
+  ): ModwireContextExtensions[K];
+  get<T = unknown>(key: string & {}): T | undefined;
   get(key: string): unknown {
     if (this.state.has(key)) {
       return this.state.get(key);

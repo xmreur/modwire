@@ -70,6 +70,7 @@ export function renderNewProjectFiles(
   const gitignore = `node_modules
 dist
 .modwire
+modwire-env.d.ts
 openapi.json
 .env
 .env.local

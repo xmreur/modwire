@@ -733,11 +733,12 @@ export class ProjectAnalyzer {
           }
         }
 
-        // Pattern 2: ctx.prop = valueExpr
+        // Pattern 2: ctx.prop = valueExpr (skip `this.prop = ...` inside RequestContext itself)
         if (
           isBinaryExpression(node) &&
           node.operatorToken.kind === SyntaxKind.EqualsToken &&
-          isPropertyAccessExpression(node.left)
+          isPropertyAccessExpression(node.left) &&
+          node.left.expression.kind !== SyntaxKind.ThisKeyword
         ) {
           const key = node.left.name.text;
           if (!PROTECTED_CONTEXT_KEYS.has(key)) {
@@ -1332,6 +1333,13 @@ export class ProjectAnalyzer {
       options.rootFiles && options.rootFiles.length > 0
         ? options.rootFiles.map((f) => path.resolve(cwd, f))
         : (parsed?.fileNames ?? []);
+
+    // Include auto-generated `.modwire/context.d.ts` if present so `ctx.get()` / `ctx.<prop>`
+    // augmentations are visible during type checking.
+    const contextDts = path.resolve(cwd, ".modwire", "context.d.ts");
+    if (existsSync(contextDts) && !rootFiles.includes(contextDts)) {
+      rootFiles.push(contextDts);
+    }
 
     const compilerOptions = parsed
       ? {
