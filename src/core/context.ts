@@ -12,6 +12,7 @@ import type { Constructor, HttpMethod } from "./types.ts";
 export type ProtectedContextKey =
   | "request"
   | "method"
+  | "ip"
   | "params"
   | "config"
   | "state"
@@ -43,6 +44,7 @@ export type ProtectedContextKey =
 export const PROTECTED_CONTEXT_KEYS: ReadonlySet<string> = new Set<string>([
   "request",
   "method",
+  "ip",
   "params",
   "config",
   "state",
@@ -96,6 +98,7 @@ export interface RequestContext extends RequestContextExtensions {}
 export class RequestContext {
   readonly request: Request;
   readonly method: HttpMethod;
+  readonly ip: string | undefined;
   readonly params: Record<string, string>;
   readonly config: Readonly<Record<string, unknown>>;
   readonly state: Map<string | symbol, unknown> = new Map();
@@ -116,6 +119,7 @@ export class RequestContext {
   constructor(options: {
     request: Request;
     method: HttpMethod;
+    ip?: string;
     url?: URL;
     params: Record<string, string>;
     config: Readonly<Record<string, unknown>>;
@@ -127,6 +131,7 @@ export class RequestContext {
   }) {
     this.request = options.request;
     this.method = options.method;
+    this.ip = options.ip;
     this._url = options.url;
     this.params = options.params;
     this.config = options.config;

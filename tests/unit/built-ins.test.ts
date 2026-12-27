@@ -190,9 +190,13 @@ describe("Plugins, Config, Logging & Security Utilities", () => {
     expect(r2.status).toBe(200);
     expect(r2.headers.get("x-ratelimit-remaining")).toBe("0");
 
-    // 3rd request hits 429 Too Many Requests
+    // 3rd request hits 429 Too Many Requests with Retry-After and X-RateLimit-* headers
     const r3 = await app.fetch(new Request("http://localhost/secure"));
     expect(r3.status).toBe(429);
+    expect(r3.headers.get("retry-after")).toBeTruthy();
+    expect(r3.headers.get("x-ratelimit-limit")).toBe("2");
+    expect(r3.headers.get("x-ratelimit-remaining")).toBe("0");
+    expect(r3.headers.get("x-ratelimit-reset")).toBeTruthy();
     expect((await r3.json() as { code: string }).code).toBe("TOO_MANY_REQUESTS");
 
     // Structured JSON logs recorded
@@ -258,5 +262,86 @@ describe("Plugins, Config, Logging & Security Utilities", () => {
     );
 
     await app.close();
+  });
+
+  test("rateLimitMiddleware ignores spoofed X-Forwarded-For by default, isolates by socket remoteAddress, and supports trustProxy: true", async () => {
+    @Controller("/rl")
+    class RlController {
+      @Get("/")
+      index() {
+        return { ok: true };
+      }
+    }
+
+    @Module({ controllers: [RlController] })
+    class RlModule {}
+
+    // Default (trustProxy: false) -> uses remoteAddress, ignores X-Forwarded-For spoofing
+    const strictApp = new App({
+      module: RlModule,
+      middleware: [rateLimitMiddleware({ max: 1, windowMs: 60_000 })],
+    });
+    await strictApp.init();
+
+    const first = await strictApp.fetch(
+      new Request("http://localhost/rl", {
+        headers: { "x-forwarded-for": "1.1.1.1" },
+      }),
+      { remoteAddress: "10.0.0.1" },
+    );
+    expect(first.status).toBe(200);
+
+    // Same socket IP spoofing a different X-Forwarded-For -> still 429!
+    const spoofed = await strictApp.fetch(
+      new Request("http://localhost/rl", {
+        headers: { "x-forwarded-for": "2.2.2.2" },
+      }),
+      { remoteAddress: "10.0.0.1" },
+    );
+    expect(spoofed.status).toBe(429);
+    expect(spoofed.headers.get("retry-after")).toBeTruthy();
+    expect(spoofed.headers.get("x-ratelimit-remaining")).toBe("0");
+
+    // Different socket IP -> separate bucket, succeeds!
+    const otherClient = await strictApp.fetch(
+      new Request("http://localhost/rl"),
+      { remoteAddress: "10.0.0.2" },
+    );
+    expect(otherClient.status).toBe(200);
+    await strictApp.close();
+
+    // trustProxy: true -> keys by X-Forwarded-For
+    const proxyApp = new App({
+      module: RlModule,
+      middleware: [
+        rateLimitMiddleware({ max: 1, windowMs: 60_000, trustProxy: true }),
+      ],
+    });
+    await proxyApp.init();
+
+    const p1 = await proxyApp.fetch(
+      new Request("http://localhost/rl", {
+        headers: { "x-forwarded-for": "203.0.113.10, 10.0.0.1" },
+      }),
+      { remoteAddress: "10.0.0.1" },
+    );
+    expect(p1.status).toBe(200);
+
+    const p2 = await proxyApp.fetch(
+      new Request("http://localhost/rl", {
+        headers: { "x-forwarded-for": "203.0.113.20, 10.0.0.1" },
+      }),
+      { remoteAddress: "10.0.0.1" },
+    );
+    expect(p2.status).toBe(200);
+
+    const p1Again = await proxyApp.fetch(
+      new Request("http://localhost/rl", {
+        headers: { "x-forwarded-for": "203.0.113.10" },
+      }),
+      { remoteAddress: "10.0.0.1" },
+    );
+    expect(p1Again.status).toBe(429);
+    await proxyApp.close();
   });
 });
