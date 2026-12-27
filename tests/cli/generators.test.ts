@@ -195,4 +195,57 @@ describe("modwire-cli code generators", () => {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("modwire new --pm adapts scaffolded project files for pnpm/npm/yarn vs bun", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-pm-test-"));
+
+    try {
+      expect(
+        await runCli([
+          "new",
+          "node-api",
+          "--cwd",
+          tmpDir,
+          "--pm",
+          "pnpm",
+          "--skip-install",
+        ]),
+      ).toBe(0);
+      const nodePkg = JSON.parse(
+        await readFile(path.join(tmpDir, "node-api/package.json"), "utf8"),
+      ) as {
+        scripts: Record<string, string>;
+        devDependencies: Record<string, string>;
+      };
+      expect(nodePkg.scripts.start).toBe("tsx src/main.ts");
+      expect(nodePkg.scripts.test).toBe("tsx --test");
+      expect(nodePkg.devDependencies.tsx).toBeDefined();
+      expect(nodePkg.devDependencies["@types/node"]).toBeDefined();
+
+      const nodeTest = await readFile(
+        path.join(tmpDir, "node-api/tests/app.test.ts"),
+        "utf8",
+      );
+      expect(nodeTest).toContain('from "node:test"');
+
+      expect(
+        await runCli([
+          "new",
+          "bun-api",
+          "--cwd",
+          tmpDir,
+          "--pm",
+          "bun",
+          "--skip-install",
+        ]),
+      ).toBe(0);
+      const bunPkg = JSON.parse(
+        await readFile(path.join(tmpDir, "bun-api/package.json"), "utf8"),
+      ) as { scripts: Record<string, string> };
+      expect(bunPkg.scripts.start).toBe("bun run src/main.ts");
+      expect(bunPkg.scripts.test).toBe("bun test");
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

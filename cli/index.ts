@@ -40,7 +40,8 @@ Generator Options:
   --no-spec                        Skip generating unit/integration test files
   --skip-import                    Skip auto-registering into the nearest @Module()
   --no-docs                        Skip Scalar /docs controller (for new)
-  --skip-install                   Skip running bun install (for new)
+  --pm <bun|pnpm|yarn|npm>         Package manager to use (for new)
+  --skip-install                   Skip running package install (for new)
   --local <modwire-dir>            Point new project dependencies to a local modwire checkout
   --dry-run                        Preview generated files without writing to disk
   --force                          Overwrite existing files
@@ -117,6 +118,12 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         name: positionals[0],
         dir: typeof flags.dir === "string" ? flags.dir : undefined,
         local: typeof flags.local === "string" ? flags.local : undefined,
+        pm:
+          typeof flags.pm === "string"
+            ? flags.pm
+            : typeof flags["package-manager"] === "string"
+              ? flags["package-manager"]
+              : undefined,
         noDocs: flags["no-docs"] === true,
         skipInstall: flags["skip-install"] === true,
         dryRun: flags["dry-run"] === true,

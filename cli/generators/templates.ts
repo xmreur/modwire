@@ -2,37 +2,49 @@ import path from "node:path";
 import type { GeneratedFile } from "./fs-writer.ts";
 import type { GeneratedNames } from "./naming.ts";
 
+import type { PackageManager } from "../commands/runtime.ts";
+
 export interface NewProjectTemplateOptions {
   readonly projectName: string;
   readonly modwireDep: string;
   readonly modwireCliDep: string;
   readonly includeDocs: boolean;
+  readonly packageManager?: PackageManager;
 }
 
 export function renderNewProjectFiles(
   options: NewProjectTemplateOptions,
 ): GeneratedFile[] {
+  const isBun = (options.packageManager ?? "bun") === "bun";
+
   const pkg = {
     name: options.projectName,
     version: "0.1.0",
     private: true,
     type: "module",
     scripts: {
-      start: "bun run src/main.ts",
+      start: isBun ? "bun run src/main.ts" : "tsx src/main.ts",
       dev: "modwire dev --entry src/main.ts",
       build: "modwire build --entry src/main.ts",
       check: "modwire check --entry src/main.ts",
       openapi: `modwire openapi --entry src/main.ts --out openapi.json --title "${options.projectName}" --version "0.1.0"`,
-      test: "bun test",
+      test: isBun ? "bun test" : "tsx --test",
     },
     dependencies: {
       modwire: options.modwireDep,
     },
-    devDependencies: {
-      "@types/bun": "latest",
-      "modwire-cli": options.modwireCliDep,
-      typescript: "^7",
-    },
+    devDependencies: isBun
+      ? {
+          "@types/bun": "latest",
+          "modwire-cli": options.modwireCliDep,
+          typescript: "^7",
+        }
+      : {
+          "@types/node": "^22",
+          "modwire-cli": options.modwireCliDep,
+          tsx: "^4",
+          typescript: "^7",
+        },
   };
 
   const tsconfig = {
@@ -41,7 +53,7 @@ export function renderNewProjectFiles(
       target: "ESNext",
       module: "Preserve",
       moduleDetection: "force",
-      types: ["bun"],
+      types: [isBun ? "bun" : "node"],
       moduleResolution: "bundler",
       allowImportingTsExtensions: true,
       verbatimModuleSyntax: true,
@@ -105,7 +117,8 @@ async function bootstrap() {
 bootstrap();
 `;
 
-  const appTestTs = `import { describe, expect, test } from "bun:test";
+  const appTestTs = isBun
+    ? `import { describe, expect, test } from "bun:test";
 import { ModwireFactory } from "modwire";
 import { AppModule } from "../src/app.module.ts";
 
@@ -117,6 +130,27 @@ describe("${options.projectName}", () => {
     const res = await app.fetch(new Request("http://localhost/api/v1/health"));
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
+      status: "ok",
+      service: "${options.projectName}",
+    });
+
+    await app.close();
+  });
+});
+`
+    : `import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { ModwireFactory } from "modwire";
+import { AppModule } from "../src/app.module.ts";
+
+describe("${options.projectName}", () => {
+  test("GET /api/v1/health returns ok", async () => {
+    const app = await ModwireFactory.create(AppModule, { metadata: false });
+    app.setGlobalPrefix("/api/v1");
+
+    const res = await app.fetch(new Request("http://localhost/api/v1/health"));
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
       status: "ok",
       service: "${options.projectName}",
     });
