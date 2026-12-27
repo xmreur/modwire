@@ -160,8 +160,48 @@ describe("modwire-cli code generators", () => {
       ).toBe(0);
       const appDir = path.join(tmpDir, "wired-app");
 
-      // Generate a resource -> auto-wired into src/app.module.ts imports
+      // Generate a resource -> auto-wired into src/app.module.ts imports with prefix on @Module
       expect(await runCli(["g", "res", "orders", "--cwd", appDir])).toBe(0);
+      const ordersModInitial = await readFile(
+        path.join(appDir, "src/orders/orders.module.ts"),
+        "utf8",
+      );
+      expect(ordersModInitial).toContain('prefix: "/orders"');
+
+      // Singular resource + nested sub-module resource inherit parent module prefix cleanly
+      expect(
+        await runCli([
+          "g",
+          "res",
+          "auth",
+          "--skip-import",
+          "--no-spec",
+          "--cwd",
+          appDir,
+        ]),
+      ).toBe(0);
+      expect(
+        await runCli(["g", "res", "auth/sessions", "--no-spec", "--cwd", appDir]),
+      ).toBe(0);
+      const authModContent = await readFile(
+        path.join(appDir, "src/auth/auth.module.ts"),
+        "utf8",
+      );
+      const sessionsModContent = await readFile(
+        path.join(appDir, "src/auth/sessions/sessions.module.ts"),
+        "utf8",
+      );
+      const sessionsCtrlContent = await readFile(
+        path.join(appDir, "src/auth/sessions/sessions.controller.ts"),
+        "utf8",
+      );
+      expect(authModContent).toContain('prefix: "/auth"');
+      expect(authModContent).toContain(
+        'import { SessionsModule } from "./sessions/sessions.module.ts";',
+      );
+      expect(authModContent).toContain("imports: [SessionsModule]");
+      expect(sessionsModContent).toContain('prefix: "/sessions"');
+      expect(sessionsCtrlContent).toContain('@Controller("/")');
       const appModContent = await readFile(
         path.join(appDir, "src/app.module.ts"),
         "utf8",
