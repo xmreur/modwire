@@ -5,6 +5,11 @@ import {
   formatDiagnosticsReport,
   hasErrorDiagnostics,
 } from "../compiler/diagnostics.ts";
+import {
+  getEntryRunCommand,
+  spawnManagedProcess,
+  type ManagedProcess,
+} from "./runtime.ts";
 import { resolveEntryFile, writeMetadataArtifact } from "./shared.ts";
 
 export interface DevCommandOptions {
@@ -28,30 +33,9 @@ export async function runDevCommand(
   const watchDir = path.dirname(entry);
   const analyzer = new ProjectAnalyzer();
 
-  let child: ReturnType<typeof Bun.spawn> | undefined;
+  let child: ManagedProcess | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const pendingChanges = new Set<string>();
-
-  const terminateChild = async (
-    proc: ReturnType<typeof Bun.spawn>,
-    timeoutMs = 3000,
-  ): Promise<void> => {
-    proc.kill("SIGTERM");
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        proc.exited,
-        new Promise<void>((resolve) => {
-          killTimer = setTimeout(() => {
-            proc.kill("SIGKILL");
-            resolve();
-          }, timeoutMs);
-        }),
-      ]);
-    } finally {
-      if (killTimer) clearTimeout(killTimer);
-    }
-  };
 
   const restart = async (changedFiles?: readonly string[]): Promise<void> => {
     try {
@@ -98,18 +82,16 @@ export async function runDevCommand(
       );
 
       if (child) {
-        await terminateChild(child);
+        await child.terminate();
       }
 
-      child = Bun.spawn(["bun", "run", entry], {
+      const { command, args } = getEntryRunCommand(entry, options.cwd);
+      child = spawnManagedProcess(command, args, {
         cwd: options.cwd,
         env: {
           ...process.env,
           MODWIRE_DEV: "1",
         },
-        stdout: "inherit",
-        stderr: "inherit",
-        stdin: "inherit",
       });
     } catch (err) {
       console.error(`${tag()} ${red("Dev error:")}`, err);
@@ -133,7 +115,7 @@ export async function runDevCommand(
     const shutdown = async () => {
       watcher.close();
       if (child) {
-        await terminateChild(child);
+        await child.terminate();
       }
       await analyzer.close();
       resolve(0);

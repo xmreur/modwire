@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { copyFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { ProjectAnalyzer } from "../compiler/analyzer.ts";
@@ -5,7 +6,16 @@ import {
   formatDiagnosticsReport,
   hasErrorDiagnostics,
 } from "../compiler/diagnostics.ts";
-import { METADATA_FILE, resolveEntryFile, writeMetadataArtifact } from "./shared.ts";
+import {
+  detectRuntime,
+  findLocalBin,
+  spawnManagedProcess,
+} from "./runtime.ts";
+import {
+  METADATA_FILE,
+  resolveEntryFile,
+  writeMetadataArtifact,
+} from "./shared.ts";
 
 export interface BuildCommandOptions {
   readonly cwd: string;
@@ -44,18 +54,47 @@ export async function runBuildCommand(
 
   await mkdir(outdir, { recursive: true });
 
-  const buildResult = await Bun.build({
-    entrypoints: [entry],
-    outdir,
-    target: "bun",
-    sourcemap: "external",
-  });
+  if (
+    detectRuntime() === "bun" &&
+    typeof (globalThis as { Bun?: { build?: typeof Bun.build } }).Bun?.build ===
+      "function"
+  ) {
+    const buildResult = await Bun.build({
+      entrypoints: [entry],
+      outdir,
+      target: "bun",
+      sourcemap: "external",
+    });
 
-  if (!buildResult.success) {
-    for (const log of buildResult.logs) {
-      console.error(log);
+    if (!buildResult.success) {
+      for (const log of buildResult.logs) {
+        console.error(log);
+      }
+      return 1;
     }
-    return 1;
+  } else {
+    // Portable fallback for Node.js & Deno: compile TypeScript via `tsc`
+    const tscBin = findLocalBin(options.cwd, "tsc");
+    const tsconfigPath = path.resolve(
+      options.cwd,
+      options.tsconfig ?? "tsconfig.json",
+    );
+    const tscArgs = [
+      ...(existsSync(tsconfigPath) ? ["-p", tsconfigPath] : [entry]),
+      "--outDir",
+      outdir,
+      "--noEmit",
+      "false",
+      "--sourceMap",
+      "true",
+    ];
+    const proc = tscBin
+      ? spawnManagedProcess(tscBin, tscArgs, { cwd: options.cwd })
+      : spawnManagedProcess("npx", ["tsc", ...tscArgs], { cwd: options.cwd });
+    const exitCode = await proc.exited;
+    if (exitCode !== 0) {
+      return exitCode;
+    }
   }
 
   await copyFile(metadataPath, path.join(outdir, METADATA_FILE));

@@ -5,6 +5,7 @@ import {
   formatDiagnosticsReport,
   hasErrorDiagnostics,
 } from "../compiler/diagnostics.ts";
+import { getEntryRunCommand, spawnManagedProcess } from "./runtime.ts";
 import {
   METADATA_DIR,
   METADATA_FILE,
@@ -45,12 +46,7 @@ export async function runRunCommand(
     }
   }
 
-  const proc = Bun.spawn(["bun", "run", entry], {
-    cwd: options.cwd,
-    stdout: "inherit",
-    stderr: "inherit",
-    stdin: "inherit",
-  });
-
+  const { command, args } = getEntryRunCommand(entry, options.cwd);
+  const proc = spawnManagedProcess(command, args, { cwd: options.cwd });
   return proc.exited;
 }

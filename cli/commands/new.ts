@@ -3,6 +3,7 @@ import path from "node:path";
 import { writeGeneratedFiles } from "../generators/fs-writer.ts";
 import { toKebabCase } from "../generators/naming.ts";
 import { renderNewProjectFiles } from "../generators/templates.ts";
+import { detectPackageManager, spawnManagedProcess } from "./runtime.ts";
 
 export interface NewCommandOptions {
   readonly cwd: string;
@@ -35,9 +36,13 @@ export async function runNewCommand(options: NewCommandOptions): Promise<number>
     return 1;
   }
 
-  const localRoot = options.local ? path.resolve(options.cwd, options.local) : undefined;
+  const localRoot = options.local
+    ? path.resolve(options.cwd, options.local)
+    : undefined;
   const modwireDep = localRoot ? `file:${localRoot}` : "^0.1.0";
-  const modwireCliDep = localRoot ? `file:${path.join(localRoot, "cli")}` : "^0.1.0";
+  const modwireCliDep = localRoot
+    ? `file:${path.join(localRoot, "cli")}`
+    : "^0.1.0";
 
   const files = renderNewProjectFiles({
     projectName,
@@ -52,21 +57,21 @@ export async function runNewCommand(options: NewCommandOptions): Promise<number>
     force: options.force,
   });
 
+  const pm = detectPackageManager(options.cwd);
+
   if (!options.dryRun && !options.skipInstall) {
-    console.log(`\nInstalling dependencies in ${targetDir}...`);
-    const proc = Bun.spawn(["bun", "install"], {
-      cwd: targetDir,
-      stdout: "inherit",
-      stderr: "inherit",
-    });
+    console.log(`\nInstalling dependencies in ${targetDir} using ${pm}...`);
+    const proc = spawnManagedProcess(pm, ["install"], { cwd: targetDir });
     const exitCode = await proc.exited;
     if (exitCode !== 0) {
-      console.error("bun install failed.");
+      console.error(`${pm} install failed.`);
       return exitCode;
     }
   }
 
   console.log(`\nProject "${projectName}" created in ${targetDir}`);
-  console.log(`Next steps:\n  cd ${path.relative(options.cwd, targetDir) || "."}\n  bun run dev`);
+  console.log(
+    `Next steps:\n  cd ${path.relative(options.cwd, targetDir) || "."}\n  ${pm} run dev`,
+  );
   return 0;
 }
