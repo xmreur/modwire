@@ -43,15 +43,20 @@ Generates clean, zero-dead-code files and **automatically imports and registers*
 | `controller` | `co` | `<name>.controller.ts`, `<name>.controller.test.ts` | Nearest `@Module()` `controllers` |
 | `provider` | `pr`, `service`, `s` | `<name>.service.ts`, `<name>.service.test.ts` | Nearest `@Module()` `providers` |
 | `middleware` | `mi` | `<name>.middleware.ts` | — |
-| `resource` | `res` | `<name>.types.ts`, `<name>.service.ts`, `<name>.controller.ts`, `<name>.module.ts`, `<name>.test.ts` | Nearest `@Module()` `imports` |
+| `resource` | `res` | `<name>.service.ts`, `<name>.controller.ts`, `<name>.module.ts`, `<name>.test.ts` (+ `<name>.types.ts` when CRUD is enabled) | Nearest `@Module()` `imports` |
 
-#### Resource Naming & Plug-and-Play Sub-Modules
+#### Resource Naming, CRUD Prompt & Plug-and-Play Sub-Modules
 
+- When running `modwire g resource <name>` interactively, the CLI asks `Would you like to generate CRUD entry points? (Y/n)`.
+  - **Yes (`--crud`)**: generates full CRUD endpoints, service methods, and `<name>.types.ts`.
+  - **No (`--no-crud`)**: generates minimal `<name>.service.ts`, `<name>.controller.ts`, `<name>.module.ts`, and `<name>.test.ts` with no CRUD boilerplate or unused types file.
+  - Non-interactive environments (CI, tests) and `--dry-run` skip the prompt and default to CRUD unless `--no-crud` is passed.
 - Resource prefixes match the exact name you pass: `mw g res auth` → `prefix: "/auth"`, `mw g res users` → `prefix: "/users"`.
 - Resources place `prefix: "/<name>"` on `@Module(...)` and `@Controller("/")` on their controller, so nested sub-modules automatically inherit their parent's prefix:
 
 ```bash
-mw g res auth              # Creates src/auth/* (prefix: "/auth"), wired into AppModule
+mw g res auth --no-crud    # Minimal auth module (prefix: "/auth"), wired into AppModule
+mw g res orders --crud     # Full CRUD orders module (prefix: "/orders"), wired into AppModule
 mw g res auth/sessions     # Creates src/auth/sessions/* (prefix: "/sessions"), wired into AuthModule -> /auth/sessions
 ```
 
@@ -62,6 +67,7 @@ mw g res auth/sessions     # Creates src/auth/sessions/* (prefix: "/sessions"), 
 | `--path <dir>` | Base directory (default: `src`) |
 | `--scope <singleton\|request\|transient>` | DI scope for `provider` or `middleware --class` |
 | `--class` | Generate DI class middleware (`implements ModwireMiddleware`) instead of function `Middleware` |
+| `--crud` / `--no-crud` | Generate or skip CRUD entry points for `resource` (skips interactive prompt) |
 | `--flat` | Generate files directly in `--path` without creating a subfolder |
 | `--no-spec` | Skip generating `.test.ts` files |
 | `--skip-import` | Do not auto-wire into the nearest `@Module()` |

@@ -36,6 +36,7 @@ Generator Options:
   --path <dir>                     Base directory for generated files (default: src)
   --scope <scope>                  Provider/middleware scope: singleton | request | transient
   --class                          Generate class-based DI middleware (for g middleware)
+  --crud / --no-crud               Include or skip CRUD entry points (for g resource)
   --flat                           Generate files directly in --path without a subfolder
   --no-spec                        Skip generating unit/integration test files
   --skip-import                    Skip auto-registering into the nearest @Module()
@@ -51,6 +52,8 @@ Generator Options:
 const BOOLEAN_FLAGS = new Set([
   "help",
   "class",
+  "crud",
+  "no-crud",
   "flat",
   "no-spec",
   "skip-import",
@@ -140,6 +143,12 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         basePath: typeof flags.path === "string" ? flags.path : undefined,
         scope: typeof flags.scope === "string" ? flags.scope : undefined,
         asClass: flags.class === true,
+        crud:
+          flags.crud === true
+            ? true
+            : flags["no-crud"] === true
+              ? false
+              : undefined,
         flat: flags.flat === true,
         noSpec: flags["no-spec"] === true,
         skipImport: flags["skip-import"] === true,

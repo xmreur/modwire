@@ -288,4 +288,51 @@ describe("modwire-cli code generators", () => {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("modwire g resource --no-crud scaffolds minimal module, controller, service, and test without CRUD boilerplate", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-nocrud-"));
+    try {
+      expect(
+        await runCli([
+          "g",
+          "res",
+          "auth",
+          "--no-crud",
+          "--skip-import",
+          "--cwd",
+          tmpDir,
+        ]),
+      ).toBe(0);
+
+      expect(existsSync(path.join(tmpDir, "src/auth/auth.types.ts"))).toBe(
+        false,
+      );
+      expect(existsSync(path.join(tmpDir, "src/auth/auth.module.ts"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmpDir, "src/auth/auth.controller.ts"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmpDir, "src/auth/auth.service.ts"))).toBe(
+        true,
+      );
+      expect(existsSync(path.join(tmpDir, "src/auth/auth.test.ts"))).toBe(true);
+
+      const ctrl = await readFile(
+        path.join(tmpDir, "src/auth/auth.controller.ts"),
+        "utf8",
+      );
+      expect(ctrl).toContain('@Controller("/")');
+      expect(ctrl).not.toContain("findAll");
+      expect(ctrl).not.toContain("@Post(");
+
+      const svc = await readFile(
+        path.join(tmpDir, "src/auth/auth.service.ts"),
+        "utf8",
+      );
+      expect(svc).toContain("export class AuthService {}");
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
