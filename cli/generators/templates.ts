@@ -426,7 +426,7 @@ import {
   type Update${entity}Dto,
 } from "./${names.kebab}.types.ts";
 
-@Controller("/${routePath}")
+@Controller("/")
 export class ${names.pascal}Controller {
   constructor(private readonly ${names.camel}: ${names.pascal}Service) {}
 
@@ -484,6 +484,7 @@ import { ${names.pascal}Controller } from "./${names.kebab}.controller.ts";
 import { ${names.pascal}Service } from "./${names.kebab}.service.ts";
 
 @Module({
+  prefix: "/${routePath}",
   controllers: [${names.pascal}Controller],
   providers: [${names.pascal}Service],
   exports: [${names.pascal}Service],
