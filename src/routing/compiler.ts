@@ -51,6 +51,7 @@ export interface CompiledRoute {
   readonly middleware: readonly Middleware[];
   readonly defaultStatus?: number;
   readonly defaultHeaders: readonly [string, string][];
+  readonly maxBodyBytes?: number;
 }
 
 export interface CompiledRouteTable {
@@ -133,6 +134,7 @@ export class RouteCompiler {
           middleware: combinedMiddleware,
           defaultStatus: routeMeta.statusCode,
           defaultHeaders: routeMeta.headers,
+          maxBodyBytes: routeMeta.maxBodyBytes,
         };
 
         let tree = trees.get(routeMeta.method);

@@ -166,6 +166,16 @@ export class ConflictError extends HttpError {
   }
 }
 
+export class PayloadTooLargeError extends HttpError {
+  constructor(
+    message = "Payload too large",
+    details: unknown = null,
+    code = "PAYLOAD_TOO_LARGE",
+  ) {
+    super(413, code, message, { details });
+  }
+}
+
 export class UnprocessableEntityError extends HttpError {
   constructor(
     message = "Unprocessable entity",

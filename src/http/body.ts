@@ -1,9 +1,89 @@
-import { BadRequestError } from "../core/errors.ts";
+import { BadRequestError, PayloadTooLargeError } from "../core/errors.ts";
 
 const BODYLESS_METHODS = new Set(["GET", "HEAD"]);
 
-export async function parseRequestBody(request: Request): Promise<unknown> {
-  if (BODYLESS_METHODS.has(request.method.toUpperCase()) || request.body === null) {
+/** Default maximum request body size: 1 MiB. */
+export const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+
+export interface ParseBodyOptions {
+  /**
+   * Maximum allowed request body size in bytes (default: `1048576` / 1 MiB).
+   * Pass `Infinity` to disable the limit.
+   */
+  readonly maxBodyBytes?: number;
+}
+
+const textDecoder = new TextDecoder();
+
+/**
+ * Streams a `Request` body into a `Uint8Array` while enforcing `maxBodyBytes`.
+ * Cancels the underlying stream immediately if the limit is exceeded so
+ * oversized or chunked payloads cannot exhaust memory.
+ */
+async function readBoundedBytes(
+  request: Request,
+  maxBodyBytes: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const enforceLimit = Number.isFinite(maxBodyBytes) && maxBodyBytes >= 0;
+
+  // Fast-path: reject declared Content-Length before reading any bytes
+  const contentLengthHeader = request.headers.get("content-length");
+  if (enforceLimit && contentLengthHeader !== null) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBodyBytes) {
+      throw new PayloadTooLargeError(
+        `Request body exceeds maximum allowed size of ${maxBodyBytes} bytes`,
+        { maxBodyBytes, contentLength: declared },
+      );
+    }
+  }
+
+  const stream = request.body;
+  if (!stream) {
+    return new Uint8Array(new ArrayBuffer(0));
+  }
+
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      totalBytes += value.byteLength;
+      if (enforceLimit && totalBytes > maxBodyBytes) {
+        await reader.cancel().catch(() => {});
+        throw new PayloadTooLargeError(
+          `Request body exceeds maximum allowed size of ${maxBodyBytes} bytes`,
+          { maxBodyBytes },
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const result = new Uint8Array(new ArrayBuffer(totalBytes));
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return result;
+}
+
+export async function parseRequestBody(
+  request: Request,
+  options: ParseBodyOptions = {},
+): Promise<unknown> {
+  if (
+    BODYLESS_METHODS.has(request.method.toUpperCase()) ||
+    request.body === null
+  ) {
     return undefined;
   }
 
@@ -12,11 +92,14 @@ export async function parseRequestBody(request: Request): Promise<unknown> {
     return undefined;
   }
 
+  const maxBodyBytes = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
   const mime = contentType.split(";")[0]?.trim() ?? "";
 
+  const bytes = await readBoundedBytes(request, maxBodyBytes);
+
   if (mime === "application/json" || mime.endsWith("+json")) {
-    const text = await request.text();
+    const text = textDecoder.decode(bytes);
     if (text.trim().length === 0) {
       return undefined;
     }
@@ -32,7 +115,7 @@ export async function parseRequestBody(request: Request): Promise<unknown> {
   }
 
   if (mime === "application/x-www-form-urlencoded") {
-    const text = await request.text();
+    const text = textDecoder.decode(bytes);
     const params = new URLSearchParams(text);
     const record: Record<string, string | string[]> = {};
     for (const [key, value] of params.entries()) {
@@ -49,18 +132,22 @@ export async function parseRequestBody(request: Request): Promise<unknown> {
   }
 
   if (mime === "multipart/form-data") {
-    return request.formData();
+    // Parse from the already-bounded bytes using the original Content-Type boundary
+    const boundedResponse = new Response(bytes, {
+      headers: { "content-type": request.headers.get("content-type") ?? "" },
+    });
+    return boundedResponse.formData();
   }
 
   if (mime.startsWith("text/")) {
-    return request.text();
+    return textDecoder.decode(bytes);
   }
 
   // Fallback for unknown/binary content types
   if (mime === "") {
-    const text = await request.text();
-    return text.length === 0 ? undefined : text;
+    if (bytes.byteLength === 0) return undefined;
+    return textDecoder.decode(bytes);
   }
 
-  return request.arrayBuffer();
+  return bytes.buffer;
 }

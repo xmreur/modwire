@@ -23,6 +23,7 @@ export {
 } from "./controllers/controller.ts";
 export {
   Body,
+  BodyLimit,
   Cookies,
   Ctx,
   Delete,
@@ -67,6 +68,10 @@ export {
 } from "./middleware/middleware.ts";
 
 // HTTP helpers
+export {
+  DEFAULT_MAX_BODY_BYTES,
+  type ParseBodyOptions,
+} from "./http/body.ts";
 export type { CookieOptions } from "./http/cookies.ts";
 
 // Validation (Standard Schema v1 + JSON Schema validator)
@@ -166,6 +171,7 @@ export {
   ModuleCompilationError,
   ModwireError,
   NotFoundError,
+  PayloadTooLargeError,
   RouteConflictError,
   ScopeCompatibilityError,
   TooManyRequestsError,

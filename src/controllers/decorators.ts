@@ -43,6 +43,20 @@ export function Header(name: string, value: string): MethodDecorator {
   };
 }
 
+/**
+ * Overrides the app-level `maxBodyBytes` limit for a specific route handler.
+ * Pass `Infinity` to disable the limit for this route.
+ */
+export function BodyLimit(maxBodyBytes: number): MethodDecorator {
+  return (target, propertyKey) => {
+    MetadataRegistry.setRouteBodyLimit(
+      target.constructor as Constructor,
+      propertyKey,
+      maxBodyBytes,
+    );
+  };
+}
+
 function createParamDecorator(
   kind: ParamKind,
   key?: string,

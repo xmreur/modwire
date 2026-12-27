@@ -1,6 +1,6 @@
 import type { Container, RequestContainer } from "../container/container.ts";
 import type { InjectionToken } from "../container/token.ts";
-import { parseRequestBody } from "../http/body.ts";
+import { parseRequestBody, type ParseBodyOptions } from "../http/body.ts";
 import {
   parseCookies,
   serializeCookie,
@@ -20,6 +20,7 @@ export type ProtectedContextKey =
   | "headers"
   | "cookies"
   | "body"
+  | "bodyStream"
   | "getQuery"
   | "queryObject"
   | "getOrCreateRequestContainer"
@@ -50,6 +51,7 @@ export const PROTECTED_CONTEXT_KEYS: ReadonlySet<string> = new Set<string>([
   "headers",
   "cookies",
   "body",
+  "bodyStream",
   "getQuery",
   "queryObject",
   "getOrCreateRequestContainer",
@@ -100,6 +102,7 @@ export class RequestContext {
 
   private readonly container: Container;
   private readonly ownerModule: Constructor;
+  private readonly maxBodyBytes: number | undefined;
   private requestContainer: RequestContainer | undefined;
   private readonly createRequestContainer: () => RequestContainer;
 
@@ -118,6 +121,7 @@ export class RequestContext {
     config: Readonly<Record<string, unknown>>;
     container: Container;
     ownerModule: Constructor;
+    maxBodyBytes?: number;
     requestContainer?: RequestContainer;
     createRequestContainer: () => RequestContainer;
   }) {
@@ -128,6 +132,7 @@ export class RequestContext {
     this.config = options.config;
     this.container = options.container;
     this.ownerModule = options.ownerModule;
+    this.maxBodyBytes = options.maxBodyBytes;
     this.requestContainer = options.requestContainer;
     this.createRequestContainer = options.createRequestContainer;
   }
@@ -154,12 +159,22 @@ export class RequestContext {
     return this._cookies;
   }
 
-  async body<T = unknown>(): Promise<T> {
+  async body<T = unknown>(options?: ParseBodyOptions): Promise<T> {
     if (!this._bodyParsed) {
-      this._bodyValue = await parseRequestBody(this.request);
+      this._bodyValue = await parseRequestBody(this.request, {
+        maxBodyBytes: options?.maxBodyBytes ?? this.maxBodyBytes,
+      });
       this._bodyParsed = true;
     }
     return this._bodyValue as T;
+  }
+
+  /**
+   * Returns the raw request body `ReadableStream` without buffering into memory.
+   * Useful for large streaming uploads where `@Body()` / `ctx.body()` is not desired.
+   */
+  bodyStream(): ReadableStream<Uint8Array> | null {
+    return this.request.body;
   }
 
   getQuery(key: string): string | string[] | undefined {

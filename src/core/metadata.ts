@@ -26,6 +26,7 @@ export interface RouteMetadata {
   readonly handlerName: string | symbol;
   readonly statusCode?: number;
   readonly headers: readonly [string, string][];
+  readonly maxBodyBytes?: number;
 }
 
 export type ParamKind =
@@ -105,6 +106,7 @@ const routesStore = new WeakMap<
   Map<string | symbol, { method: HttpMethod; path: string; handlerName: string | symbol }>
 >();
 const routeHttpCodeStore = new WeakMap<Constructor, Map<string | symbol, number>>();
+const routeBodyLimitStore = new WeakMap<Constructor, Map<string | symbol, number>>();
 const routeHeadersStore = new WeakMap<
   Constructor,
   Map<string | symbol, Array<[string, string]>>
@@ -207,6 +209,19 @@ export const MetadataRegistry = {
     map.set(handlerName, statusCode);
   },
 
+  setRouteBodyLimit(
+    target: Constructor,
+    handlerName: string | symbol,
+    maxBodyBytes: number,
+  ): void {
+    let map = routeBodyLimitStore.get(target);
+    if (!map) {
+      map = new Map();
+      routeBodyLimitStore.set(target, map);
+    }
+    map.set(handlerName, maxBodyBytes);
+  },
+
   addRouteHeader(
     target: Constructor,
     handlerName: string | symbol,
@@ -232,6 +247,7 @@ export const MetadataRegistry = {
     if (!map) return [];
     const statusMap = routeHttpCodeStore.get(target);
     const headersMap = routeHeadersStore.get(target);
+    const bodyLimitMap = routeBodyLimitStore.get(target);
     const result: RouteMetadata[] = [];
     for (const route of map.values()) {
       result.push({
@@ -240,6 +256,7 @@ export const MetadataRegistry = {
         handlerName: route.handlerName,
         statusCode: statusMap?.get(route.handlerName),
         headers: headersMap?.get(route.handlerName) ?? [],
+        maxBodyBytes: bodyLimitMap?.get(route.handlerName),
       });
     }
     return result;
