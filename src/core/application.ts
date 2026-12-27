@@ -66,6 +66,10 @@ import type {
   ServerAdapter,
   ServerHandle,
 } from "./types.ts";
+import {
+  WEBSOCKET_BRIDGE_TOKEN,
+  type WebSocketBridge,
+} from "./ws-bridge.ts";
 
 async function extractHandlerArgs(
   params: readonly ParamMetadata[],
@@ -239,6 +243,7 @@ export class App {
   private container: Container | undefined;
   private routeTable: CompiledRouteTable | undefined;
   private boundAppMiddleware: Middleware[] = [];
+  private wsBridge: WebSocketBridge | undefined;
   private openApiDocument: OpenApiDocument | undefined;
   private openApiJson: string | undefined;
 
@@ -327,6 +332,7 @@ export class App {
   setGlobalPrefix(prefix: string): this {
     this.assertNotListening("set global prefix");
     this.globalPrefix = prefix;
+    this.wsBridge?.setGlobalPrefix?.(prefix);
     if (this.initialized) {
       const moduleCompiler = new ModuleCompiler();
       this.moduleGraph = moduleCompiler.compile(
@@ -338,6 +344,18 @@ export class App {
       this.recompileRoutes();
     }
     return this;
+  }
+
+  setWebSocketBridge(bridge: WebSocketBridge | undefined): this {
+    this.wsBridge = bridge;
+    if (this.globalPrefix) {
+      this.wsBridge?.setGlobalPrefix?.(this.globalPrefix);
+    }
+    return this;
+  }
+
+  getWebSocketBridge(): WebSocketBridge | undefined {
+    return this.wsBridge;
   }
 
   isLoggingEnabled(): boolean {
@@ -507,6 +525,22 @@ export class App {
     this.container.validateMiddleware(allMiddlewareEntries);
     await this.container.initSingletons();
 
+    // Auto-discover WebSocketBridge if `modwire/ws` was imported in the module graph
+    if (!this.wsBridge) {
+      for (const mod of this.moduleGraph.modules.values()) {
+        if (mod.ownProviders.has(WEBSOCKET_BRIDGE_TOKEN)) {
+          this.wsBridge = await this.container.resolve(
+            WEBSOCKET_BRIDGE_TOKEN,
+            mod.moduleClass,
+          );
+          if (this.globalPrefix) {
+            this.wsBridge.setGlobalPrefix?.(this.globalPrefix);
+          }
+          break;
+        }
+      }
+    }
+
     this.boundAppMiddleware = appMiddlewareEntries.map((entry) =>
       bindMiddlewareEntry(entry, this.container!),
     );
@@ -569,6 +603,8 @@ export class App {
   async close(): Promise<void> {
     if (!this.initialized || this.closed) return;
     this.closed = true;
+
+    this.wsBridge?.closeAll(1001, "Server shutting down");
 
     const server = this.activeServer;
     this.activeServer = undefined;

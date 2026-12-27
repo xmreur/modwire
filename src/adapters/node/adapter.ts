@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import type { App } from "../../core/application.ts";
 import type { ListenOptions, ServerHandle } from "../../core/types.ts";
 import { formatStartupBanner, isDevMode } from "../../logging/dev-logger.ts";
+import { acceptNodeWebSocket, writeHttpRejection } from "./ws-codec.ts";
 
 export type NodeServeOptions = ListenOptions;
 
@@ -115,6 +116,33 @@ export async function serve(
       }
     })();
   });
+
+  const wsBridge = app.getWebSocketBridge();
+  if (wsBridge) {
+    server.on("upgrade", (req, socket, head) => {
+      void (async () => {
+        try {
+          const fetchReq = toFetchRequest(req, origin);
+          const decision = await wsBridge.prepareUpgrade(fetchReq, {
+            remoteAddress: req.socket.remoteAddress,
+          });
+          if (decision.kind === "upgrade") {
+            acceptNodeWebSocket(req, socket, head, decision.prepared);
+          } else if (decision.kind === "reject") {
+            writeHttpRejection(socket, decision.response);
+          } else {
+            socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
+            socket.destroy();
+          }
+        } catch {
+          socket.write(
+            "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n",
+          );
+          socket.destroy();
+        }
+      })();
+    });
+  }
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

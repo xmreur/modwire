@@ -1,4 +1,5 @@
 import type { App } from "../../core/application.ts";
+import type { WsPreparedUpgrade, WsRawSocket } from "../../core/ws-bridge.ts";
 import { formatStartupBanner, isDevMode } from "../../logging/dev-logger.ts";
 
 export interface BunServeOptions {
@@ -11,7 +12,7 @@ export interface BunServeOptions {
 }
 
 export interface BunServerHandle {
-  readonly server: ReturnType<typeof Bun.serve>;
+  readonly server: ReturnType<typeof Bun.serve<WsPreparedUpgrade>>;
   readonly url: string;
   readonly port: number;
   readonly hostname: string;
@@ -20,7 +21,8 @@ export interface BunServerHandle {
 
 /**
  * Starts a Bun HTTP server backed by a portable Modwire `App`.
- * Initializes the app if needed and optionally wires SIGINT/SIGTERM graceful shutdown.
+ * Initializes the app if needed, wires native `Bun.serve` WebSockets when
+ * `modwire/ws` is loaded, and optionally wires SIGINT/SIGTERM graceful shutdown.
  */
 export async function serve(
   app: App,
@@ -29,15 +31,61 @@ export async function serve(
   const bootStart = performance.now();
   await app.init();
 
-  const server = Bun.serve({
+  const wsBridge = app.getWebSocketBridge();
+
+  const server = Bun.serve<WsPreparedUpgrade>({
     port: options.port ?? 3000,
     hostname: options.hostname ?? "127.0.0.1",
     development: options.development ?? isDevMode(),
     idleTimeout: options.idleTimeout,
-    fetch(request, srv) {
-      return app.fetch(request, {
-        remoteAddress: srv.requestIP(request)?.address,
-      });
+    async fetch(request, srv) {
+      const remoteAddress = srv.requestIP(request)?.address;
+      if (
+        wsBridge &&
+        request.headers.get("upgrade")?.toLowerCase() === "websocket"
+      ) {
+        const decision = await wsBridge.prepareUpgrade(request, {
+          remoteAddress,
+        });
+        if (decision.kind === "reject") {
+          return decision.response;
+        }
+        if (decision.kind === "upgrade") {
+          const upgraded = srv.upgrade(request, { data: decision.prepared });
+          if (upgraded) {
+            return undefined as unknown as Response;
+          }
+          return new Response("WebSocket upgrade failed", { status: 400 });
+        }
+      }
+      return app.fetch(request, { remoteAddress });
+    },
+    websocket: {
+      open(ws) {
+        const rawSocket: WsRawSocket = {
+          send(data) {
+            ws.send(data);
+          },
+          close(code, reason) {
+            ws.close(code, reason);
+          },
+        };
+        void ws.data.onOpen(rawSocket);
+      },
+      message(ws, message) {
+        const payload =
+          typeof message === "string"
+            ? message
+            : new Uint8Array(
+                message.buffer,
+                message.byteOffset,
+                message.byteLength,
+              );
+        void ws.data.onMessage(payload);
+      },
+      close(ws, code, reason) {
+        void ws.data.onClose(code, reason);
+      },
     },
   });
 
