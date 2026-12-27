@@ -239,4 +239,77 @@ class AppModule {}
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("extracts middleware ctx.set() custom properties and generates .modwire/context.d.ts", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-ctx-dts-"));
+    try {
+      const typesFile = path.join(tmpDir, "auth.types.ts");
+      const entryFile = path.join(tmpDir, "main.ts");
+      const srcImport = path.join(REPO_ROOT, "src/index.ts");
+
+      await writeFile(
+        typesFile,
+        `export interface AuthUser {
+  id: string;
+  email: string;
+}
+`,
+        "utf8",
+      );
+
+      await writeFile(
+        entryFile,
+        `import {
+  Controller,
+  Get,
+  Module,
+  UseMiddleware,
+  type Middleware,
+} from "${srcImport}";
+import type { AuthUser } from "./auth.types.ts";
+
+const authMw: Middleware = async (ctx, next) => {
+  const user: AuthUser = { id: "1", email: "ada@example.com" };
+  ctx.set("user", user);
+  ctx.set("tenantId", "acme");
+  return next();
+};
+
+@Controller("/me")
+@UseMiddleware(authMw)
+class MeController {
+  @Get("/")
+  me(): { ok: boolean } {
+    return { ok: true };
+  }
+}
+
+@Module({ controllers: [MeController] })
+class AppModule {}
+`,
+        "utf8",
+      );
+
+      const code = await runCli([
+        "check",
+        "--cwd",
+        tmpDir,
+        "--entry",
+        entryFile,
+        "--tsconfig",
+        path.join(REPO_ROOT, "tsconfig.json"),
+      ]);
+      expect(code).toBe(0);
+
+      const dtsPath = path.join(tmpDir, ".modwire/context.d.ts");
+      expect(existsSync(dtsPath)).toBe(true);
+      const dts = await readFile(dtsPath, "utf8");
+      expect(dts).toContain('declare module "modwire"');
+      expect(dts).toContain("interface RequestContextExtensions");
+      expect(dts).toContain('user: import("../auth.types.ts").AuthUser;');
+      expect(dts).toContain("tenantId: string;");
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

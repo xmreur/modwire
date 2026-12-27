@@ -6,15 +6,97 @@ import {
   serializeCookie,
   type CookieOptions,
 } from "../http/cookies.ts";
+import { ModwireError } from "./errors.ts";
 import type { Constructor, HttpMethod } from "./types.ts";
 
+export type ProtectedContextKey =
+  | "request"
+  | "method"
+  | "params"
+  | "config"
+  | "state"
+  | "url"
+  | "query"
+  | "headers"
+  | "cookies"
+  | "body"
+  | "getQuery"
+  | "queryObject"
+  | "getOrCreateRequestContainer"
+  | "resolve"
+  | "set"
+  | "get"
+  | "status"
+  | "getStatusCode"
+  | "setHeader"
+  | "appendHeader"
+  | "setCookie"
+  | "getResponseHeaders"
+  | "json"
+  | "text"
+  | "empty"
+  | "__proto__"
+  | "constructor"
+  | "prototype";
+
+export const PROTECTED_CONTEXT_KEYS: ReadonlySet<string> = new Set<string>([
+  "request",
+  "method",
+  "params",
+  "config",
+  "state",
+  "url",
+  "query",
+  "headers",
+  "cookies",
+  "body",
+  "getQuery",
+  "queryObject",
+  "getOrCreateRequestContainer",
+  "resolve",
+  "set",
+  "get",
+  "status",
+  "getStatusCode",
+  "setHeader",
+  "appendHeader",
+  "setCookie",
+  "getResponseHeaders",
+  "json",
+  "text",
+  "empty",
+  "container",
+  "ownerModule",
+  "requestContainer",
+  "createRequestContainer",
+  "_url",
+  "_cookies",
+  "_bodyParsed",
+  "_bodyValue",
+  "_statusCode",
+  "_responseHeaders",
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+/**
+ * Augment this interface (manually or via auto-generated `.modwire/context.d.ts`)
+ * to type custom properties attached to `RequestContext` by middleware.
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface RequestContextExtensions {}
+
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type, @typescript-eslint/no-unsafe-declaration-merging
+export interface RequestContext extends RequestContextExtensions {}
+
+// eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
 export class RequestContext {
   readonly request: Request;
   readonly method: HttpMethod;
   readonly params: Record<string, string>;
   readonly config: Readonly<Record<string, unknown>>;
   readonly state: Map<string | symbol, unknown> = new Map();
-  user: unknown = undefined;
 
   private readonly container: Container;
   private readonly ownerModule: Constructor;
@@ -119,6 +201,50 @@ export class RequestContext {
       moduleClass,
       this.getOrCreateRequestContainer(),
     );
+  }
+
+  // --- Custom Context Property Helpers ---
+
+  /**
+   * Attaches a custom property directly onto `ctx` (e.g. `ctx.set("user", user)` -> `ctx.user`).
+   * Rejects protected framework properties (`request`, `headers`, `params`, etc.) at both
+   * compile time and runtime.
+   */
+  set<K extends keyof RequestContextExtensions>(
+    key: K,
+    value: RequestContextExtensions[K],
+  ): this;
+  set<K extends string>(
+    key: K extends ProtectedContextKey ? never : K,
+    value: unknown,
+  ): this;
+  set(key: string, value: unknown): this {
+    if (PROTECTED_CONTEXT_KEYS.has(key)) {
+      throw new ModwireError(
+        "PROTECTED_CONTEXT_PROPERTY",
+        `Cannot overwrite protected RequestContext property "${key}".`,
+      );
+    }
+    (this as unknown as Record<string, unknown>)[key] = value;
+    this.state.set(key, value);
+    return this;
+  }
+
+  /**
+   * Reads a custom property previously attached via `ctx.set()` or direct assignment.
+   */
+  get<K extends keyof RequestContextExtensions>(
+    key: K,
+  ): RequestContextExtensions[K];
+  get<T = unknown>(key: string): T | undefined;
+  get(key: string): unknown {
+    if (this.state.has(key)) {
+      return this.state.get(key);
+    }
+    if (!PROTECTED_CONTEXT_KEYS.has(key)) {
+      return (this as unknown as Record<string, unknown>)[key];
+    }
+    return undefined;
   }
 
   // --- Response Mutation Helpers ---

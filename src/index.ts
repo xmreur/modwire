@@ -1,6 +1,11 @@
 // Core application & context
 export { App } from "./core/application.ts";
-export { RequestContext } from "./core/context.ts";
+export {
+  PROTECTED_CONTEXT_KEYS,
+  RequestContext,
+  type ProtectedContextKey,
+  type RequestContextExtensions,
+} from "./core/context.ts";
 export {
   ModwireFactory,
   type ModwireCreateOptions,

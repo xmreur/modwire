@@ -3,6 +3,7 @@ import {
   formatDiagnosticsReport,
   hasErrorDiagnostics,
 } from "../compiler/diagnostics.ts";
+import { writeContextTypesArtifact } from "./shared.ts";
 
 export interface CheckCommandOptions {
   readonly cwd: string;
@@ -32,6 +33,8 @@ export async function runCheckCommand(
       );
       return 1;
     }
+
+    await writeContextTypesArtifact(options.cwd, metadata);
 
     console.log(
       `Check passed: ${metadata.routes.length} route(s), ${Object.keys(metadata.schemas).length} schema(s), ${metadata.diagnostics.length} warning(s).`,

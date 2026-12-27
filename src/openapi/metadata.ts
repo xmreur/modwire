@@ -101,5 +101,10 @@ export interface ExtractedAppMetadata {
   readonly routes: readonly ExtractedRouteMetadata[];
   readonly schemas: Record<string, JsonSchema>;
   readonly securitySchemes?: Record<string, OpenApiSecurityScheme>;
+  /**
+   * Custom `RequestContext` properties written by middleware (key -> TypeScript type string),
+   * used to auto-generate `.modwire/context.d.ts`.
+   */
+  readonly contextExtensions?: Record<string, string>;
   readonly diagnostics: readonly AnalyzerDiagnostic[];
 }
