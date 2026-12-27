@@ -304,10 +304,75 @@ class AppModule {}
       const dtsPath = path.join(tmpDir, ".modwire/context.d.ts");
       expect(existsSync(dtsPath)).toBe(true);
       const dts = await readFile(dtsPath, "utf8");
-      expect(dts).toContain('declare module "modwire"');
-      expect(dts).toContain("interface RequestContextExtensions");
+      expect(dts).toContain("declare global");
+      expect(dts).toContain("interface ModwireContextExtensions");
       expect(dts).toContain('user: import("../auth.types.ts").AuthUser;');
       expect(dts).toContain("tenantId: string;");
+
+      // Verify TypeScript 7 actually merges .modwire/context.d.ts against compiled dist/index.d.ts
+      // so both ctx.get("user") and ctx.user are typed as AuthUser with zero casts
+      const distImport = path.join(REPO_ROOT, "dist/index.js");
+      await writeFile(
+        path.join(tmpDir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            target: "ESNext",
+            module: "Preserve",
+            moduleResolution: "bundler",
+            experimentalDecorators: true,
+            emitDecoratorMetadata: true,
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+          },
+          include: ["./**/*.ts", "./.modwire/**/*.d.ts"],
+        }),
+        "utf8",
+      );
+      await writeFile(
+        entryFile,
+        `import {
+  Controller,
+  Ctx,
+  Get,
+  Module,
+  UseMiddleware,
+  type Middleware,
+  type RequestContext,
+} from "${distImport}";
+import type { AuthUser } from "./auth.types.ts";
+
+const authMw: Middleware = async (ctx, next) => {
+  const user: AuthUser = { id: "1", email: "ada@example.com" };
+  ctx.set("user", user);
+  ctx.set("tenantId", "acme");
+  return next();
+};
+
+@Controller("/me")
+@UseMiddleware(authMw)
+class MeController {
+  @Get("/")
+  me(@Ctx() ctx: RequestContext): { email: string; id: string; tenant: string } {
+    const user = ctx.get("user");
+    return { email: user.email, id: ctx.user.id, tenant: ctx.tenantId };
+  }
+}
+
+@Module({ controllers: [MeController] })
+class AppModule {}
+`,
+        "utf8",
+      );
+
+      const secondCheck = await runCli([
+        "check",
+        "--cwd",
+        tmpDir,
+        "--entry",
+        entryFile,
+      ]);
+      expect(secondCheck).toBe(0);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
