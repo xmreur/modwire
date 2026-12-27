@@ -334,6 +334,7 @@ export class ProjectAnalyzer {
     );
     const hasExplicitEntries = entryFileSet.size > 0;
     const perFileGlobalPrefix = new Map<string, string>();
+    const perFileAppMiddleware = new Map<string, Expression[]>();
     const bootstrappedModules = new Map<string, string[]>(); // fileName -> root module names
     const userFiles: SourceFile[] = [];
 
@@ -363,6 +364,16 @@ export class ProjectAnalyzer {
               perFileGlobalPrefix.set(resolvedFileName, p);
             }
           }
+          // Detect app.use(...middleware)
+          if (
+            isPropertyAccessExpression(node.expression) &&
+            node.expression.name.text === "use" &&
+            node.arguments.length > 0
+          ) {
+            const list = perFileAppMiddleware.get(resolvedFileName) ?? [];
+            list.push(...node.arguments);
+            perFileAppMiddleware.set(resolvedFileName, list);
+          }
           // Detect ModwireFactory.create(AppModule) / App.create(AppModule)
           if (
             isPropertyAccessExpression(node.expression) &&
@@ -385,6 +396,14 @@ export class ProjectAnalyzer {
               if (p && !perFileGlobalPrefix.has(resolvedFileName)) {
                 perFileGlobalPrefix.set(resolvedFileName, p);
               }
+              const mw = extractExpressionArray(
+                getObjectProperty(optsArg, "middleware"),
+              );
+              if (mw.length > 0) {
+                const list = perFileAppMiddleware.get(resolvedFileName) ?? [];
+                list.push(...mw);
+                perFileAppMiddleware.set(resolvedFileName, list);
+              }
             }
           }
         } else if (
@@ -405,6 +424,14 @@ export class ProjectAnalyzer {
           );
           if (prefixProp && !perFileGlobalPrefix.has(resolvedFileName)) {
             perFileGlobalPrefix.set(resolvedFileName, prefixProp);
+          }
+          const mw = extractExpressionArray(
+            getObjectProperty(node.arguments[0], "middleware"),
+          );
+          if (mw.length > 0) {
+            const list = perFileAppMiddleware.get(resolvedFileName) ?? [];
+            list.push(...mw);
+            perFileAppMiddleware.set(resolvedFileName, list);
           }
         }
       });
@@ -495,7 +522,11 @@ export class ProjectAnalyzer {
       }
     }
 
-    const rootModules: Array<{ mod: ParsedModuleInfo; globalPrefix: string }> = [];
+    const rootModules: Array<{
+      mod: ParsedModuleInfo;
+      globalPrefix: string;
+      appMiddleware: readonly Expression[];
+    }> = [];
     if (options.rootModuleName) {
       const explicit = modules.get(options.rootModuleName);
       if (explicit) {
@@ -505,19 +536,33 @@ export class ProjectAnalyzer {
             .find((p): p is string => Boolean(p)) ??
           perFileGlobalPrefix.get(path.resolve(explicit.file)) ??
           "";
-        rootModules.push({ mod: explicit, globalPrefix: entryPrefix });
+        const entryMiddleware =
+          [...entryFileSet].flatMap((f) => perFileAppMiddleware.get(f) ?? []);
+        rootModules.push({
+          mod: explicit,
+          globalPrefix: entryPrefix,
+          appMiddleware:
+            entryMiddleware.length > 0
+              ? entryMiddleware
+              : (perFileAppMiddleware.get(path.resolve(explicit.file)) ?? []),
+        });
       }
     } else if (hasExplicitEntries) {
       // 1. Prefer modules explicitly bootstrapped in the entry file(s)
       const seenRoots = new Set<string>();
       for (const entryPath of entryFileSet) {
         const entryPrefix = perFileGlobalPrefix.get(entryPath) ?? "";
+        const entryMiddleware = perFileAppMiddleware.get(entryPath) ?? [];
         const entryBoots = bootstrappedModules.get(entryPath) ?? [];
         for (const modName of entryBoots) {
           const mod = modules.get(modName);
           if (mod && !seenRoots.has(mod.name)) {
             seenRoots.add(mod.name);
-            rootModules.push({ mod, globalPrefix: entryPrefix });
+            rootModules.push({
+              mod,
+              globalPrefix: entryPrefix,
+              appMiddleware: entryMiddleware,
+            });
           }
         }
       }
@@ -529,29 +574,39 @@ export class ProjectAnalyzer {
             rootModules.push({
               mod,
               globalPrefix: perFileGlobalPrefix.get(resolvedModFile) ?? "",
+              appMiddleware: perFileAppMiddleware.get(resolvedModFile) ?? [],
             });
           }
         }
       }
-      // 3. Final fallback: non-imported modules in the program (scoped to entry prefix only)
+      // 3. Final fallback: non-imported modules in the program (scoped to entry prefix/middleware only)
       if (rootModules.length === 0) {
         const entryPrefix =
           [...entryFileSet]
             .map((f) => perFileGlobalPrefix.get(f))
             .find((p): p is string => Boolean(p)) ?? "";
+        const entryMiddleware = [...entryFileSet].flatMap(
+          (f) => perFileAppMiddleware.get(f) ?? [],
+        );
         for (const mod of modules.values()) {
           if (!importedSet.has(mod.name)) {
-            rootModules.push({ mod, globalPrefix: entryPrefix });
+            rootModules.push({
+              mod,
+              globalPrefix: entryPrefix,
+              appMiddleware: entryMiddleware,
+            });
           }
         }
       }
     } else {
-      // No explicit entry file: apply each root module's own file prefix only (never bleed across apps)
+      // No explicit entry file: apply each root module's own file prefix/middleware only (never bleed across apps)
       for (const mod of modules.values()) {
         if (!importedSet.has(mod.name)) {
+          const resolvedModFile = path.resolve(mod.file);
           rootModules.push({
             mod,
-            globalPrefix: perFileGlobalPrefix.get(path.resolve(mod.file)) ?? "",
+            globalPrefix: perFileGlobalPrefix.get(resolvedModFile) ?? "",
+            appMiddleware: perFileAppMiddleware.get(resolvedModFile) ?? [],
           });
         }
       }
@@ -607,9 +662,9 @@ export class ProjectAnalyzer {
       stack.delete(mod.name);
     };
 
-    for (const { mod, globalPrefix } of rootModules) {
+    for (const { mod, globalPrefix, appMiddleware } of rootModules) {
       const initialPrefix = globalPrefix ? normalizePath(globalPrefix) : "";
-      await walkModule(mod, initialPrefix, [], new Set());
+      await walkModule(mod, initialPrefix, appMiddleware, new Set());
     }
 
     // Fallback: if controllers exist without any @Module in the analyzed files
@@ -1375,6 +1430,14 @@ export class ProjectAnalyzer {
           isFunctionExpression(decl.initializer)
         ) {
           calleeBody = decl.initializer.body;
+        } else if (inMiddleware && isCallExpression(decl.initializer)) {
+          checkBuiltInMiddlewareCall(decl.initializer);
+          await scanCalleeExpression(
+            decl.initializer.expression,
+            depth + 1,
+            true,
+          );
+          return;
         }
       }
 
@@ -1383,11 +1446,28 @@ export class ProjectAnalyzer {
       }
     };
 
-    // Scan attached middleware (module -> controller -> route)
+    const checkBuiltInMiddlewareCall = (call: CallExpression): void => {
+      const callee = call.expression;
+      const fnName = isIdentifier(callee)
+        ? callee.text
+        : isPropertyAccessExpression(callee)
+          ? callee.name.text
+          : undefined;
+      if (fnName === "rateLimitMiddleware") {
+        recordHint(
+          429,
+          "TOO_MANY_REQUESTS",
+          "TooManyRequestsError (TOO_MANY_REQUESTS)",
+        );
+      }
+    };
+
+    // Scan attached middleware (app -> module -> controller -> route)
     for (const mwExpr of middlewareExprs) {
       if (isArrowFunction(mwExpr) || isFunctionExpression(mwExpr)) {
         await scanBody(mwExpr.body, 0, true);
       } else if (isCallExpression(mwExpr)) {
+        checkBuiltInMiddlewareCall(mwExpr);
         await scanCalleeExpression(mwExpr.expression, 0, true);
       } else {
         await scanCalleeExpression(mwExpr, 0, true);
