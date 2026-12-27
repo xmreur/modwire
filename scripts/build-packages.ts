@@ -46,12 +46,15 @@ if (dtsCode !== 0) {
   process.exit(dtsCode);
 }
 
-// 3. Build `modwire-cli` portable ESM executable (works on Node.js, Bun, and Deno)
+// 3. Build `modwire-cli` portable ESM executable (works on Node.js, Bun, and Deno).
+// Keep `splitting: true` so dynamic command imports stay lazy and lightweight commands
+// (`--help`, `new`, `g`) never eagerly load `modwire` or `typescript/async`.
 const cliBuild = await Bun.build({
   entrypoints: [path.join(ROOT, "cli/index.ts")],
   outdir: CLI_DIST_DIR,
   target: "node",
   format: "esm",
+  splitting: true,
   sourcemap: "external",
   external: ["modwire", "typescript", "typescript/*", "node:*"],
 });
