@@ -81,6 +81,11 @@
       "bun": "./src/ws/index.ts",
       "types": "./dist/ws/index.d.ts",
       "import": "./dist/ws/index.js"
+    },
+    "./events": {
+      "bun": "./src/events/index.ts",
+      "types": "./dist/events/index.d.ts",
+      "import": "./dist/events/index.js"
     }
   },
   "workspaces": [

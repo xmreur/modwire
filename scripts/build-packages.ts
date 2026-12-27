@@ -20,6 +20,7 @@ const coreBuild = await Bun.build({
     path.join(ROOT, "src/cache/index.ts"),
     path.join(ROOT, "src/queues/index.ts"),
     path.join(ROOT, "src/ws/index.ts"),
+    path.join(ROOT, "src/events/index.ts"),
   ],
   root: path.join(ROOT, "src"),
   outdir: DIST_DIR,
