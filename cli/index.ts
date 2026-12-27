@@ -1,6 +1,29 @@
 #!/usr/bin/env node
-import { realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+
+function getCliVersion(): string {
+  const candidates = [
+    new URL("./package.json", import.meta.url),
+    new URL("../package.json", import.meta.url),
+  ];
+  for (const candidate of candidates) {
+    const filePath = fileURLToPath(candidate);
+    if (!existsSync(filePath)) continue;
+    try {
+      const pkg = JSON.parse(readFileSync(filePath, "utf8")) as {
+        name?: string;
+        version?: string;
+      };
+      if (pkg.name === "modwire-cli" && typeof pkg.version === "string") {
+        return pkg.version;
+      }
+    } catch {
+      // Ignore unreadable package.json candidate
+    }
+  }
+  return "0.0.0";
+}
 
 const HELP_TEXT = `modwire (mw) — Official Modwire Framework CLI (modwire-cli)
 
@@ -46,6 +69,7 @@ Generator Options:
   --local <modwire-dir>            Point new project dependencies to a local modwire checkout
   --dry-run                        Preview generated files without writing to disk
   --force                          Overwrite existing files
+  -v, --version                    Show CLI version
   -h, --help                       Show help
 `;
 
@@ -76,6 +100,8 @@ function parseArgs(argv: readonly string[]): {
     const arg = argv[i]!;
     if (arg === "-h" || arg === "--help") {
       flags.help = true;
+    } else if (arg === "-v") {
+      flags.version = true;
     } else if (arg.startsWith("--")) {
       const eqIdx = arg.indexOf("=");
       if (eqIdx !== -1) {
@@ -101,6 +127,11 @@ function parseArgs(argv: readonly string[]): {
 
 export async function runCli(argv: readonly string[]): Promise<number> {
   const { command, positionals, flags } = parseArgs(argv);
+
+  if ((!command && flags.version === true) || command === "version") {
+    console.log(getCliVersion());
+    return 0;
+  }
 
   if (!command || flags.help) {
     console.log(HELP_TEXT);

@@ -114,3 +114,10 @@ Ensures `.modwire/metadata.json` exists (unless `--skip-analyze`) and executes t
 ```bash
 modwire run [--entry src/main.ts] [--skip-analyze]
 ```
+
+### `modwire --version` (aliases: `-v`, `version`)
+Prints the installed `modwire-cli` version and exits.
+
+```bash
+modwire --version   # or: mw -v / mw version
+```
