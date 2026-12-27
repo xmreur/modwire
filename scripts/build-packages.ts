@@ -17,6 +17,7 @@ const coreBuild = await Bun.build({
     path.join(ROOT, "src/adapters/deno/index.ts"),
     path.join(ROOT, "src/database/index.ts"),
     path.join(ROOT, "src/database/bun/index.ts"),
+    path.join(ROOT, "src/cache/index.ts"),
   ],
   root: path.join(ROOT, "src"),
   outdir: DIST_DIR,

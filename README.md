@@ -129,6 +129,7 @@ Open `http://127.0.0.1:3000/docs` for interactive Scalar API docs and `http://12
 | `modwire` | Core runtime (`App`, `ModwireFactory`, `RequestContext`, decorators, DI, validation, testing, config, logging, security, OpenAPI) |
 | `modwire/database` | Portable DI database module (`Database`, `DatabaseModule`, `@InjectDb`, `PrismaAdapter`, `DrizzleAdapter`, `TypeOrmAdapter`) |
 | `modwire/database/bun` | Zero-dependency Bun native drivers (`BunSqlDriver`, `BunSqliteDriver`) |
+| `modwire/cache` | Portable pluggable caching module (`CacheModule`, `CacheService`, `MemoryCacheStore`, `RedisCacheStore`, `cacheMiddleware`) |
 | `modwire/adapters/bun` | Bun HTTP server adapter (`Bun.serve`) |
 | `modwire/adapters/node` | Node.js HTTP server adapter (`node:http`) |
 | `modwire/adapters/deno` | Deno HTTP server adapter (`Deno.serve`) |
@@ -146,6 +147,7 @@ Open `http://127.0.0.1:3000/docs` for interactive Scalar API docs and `http://12
 | [Errors, Security, Config & Logging](docs/errors-and-security.md) | Standardized errors, `AppError`, CORS, security headers, rate limiting, `ConfigService`, `ConsoleLogger`, dev logging |
 | [OpenAPI 3.1 & Validation](docs/openapi-and-validation.md) | TS 7 static analysis, auto error & security inference, Scalar UI, Standard Schema v1, JSON Schema 2020-12, `autoCoerce`, `autoValidate` |
 | [Database Module](docs/database.md) | `DatabaseModule.forRoot()`, `@InjectDb()`, NeoORM, Prisma, Drizzle, TypeORM, Bun SQL/SQLite drivers, `ping()`, retries |
+| [Caching Module](docs/caching.md) | `CacheModule.forRoot()` / `forRootAsync()`, `MemoryCacheStore` (LRU), `RedisCacheStore`, `wrap()` stampede protection, `cacheMiddleware` |
 | [Testing & Plugins](docs/testing-and-plugins.md) | `app.fetch()`, `Test.createTestingModule()`, `.overrideProvider()`, adapter testing, `ModwirePlugin` |
 | [CLI Reference](docs/cli.md) | All `modwire` / `mw` commands, schematics, auto-wiring, multi-runtime support, flags |
 | [Runtime Adapters & Deployment](docs/adapters-and-deployment.md) | `ModwireFactory`, Bun/Node/Deno adapters, custom `ServerAdapter`, edge Fetch, production bundling, graceful shutdown |

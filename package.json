@@ -66,6 +66,11 @@
       "bun": "./src/database/bun/index.ts",
       "types": "./dist/database/bun/index.d.ts",
       "import": "./dist/database/bun/index.js"
+    },
+    "./cache": {
+      "bun": "./src/cache/index.ts",
+      "types": "./dist/cache/index.d.ts",
+      "import": "./dist/cache/index.js"
     }
   },
   "workspaces": [
