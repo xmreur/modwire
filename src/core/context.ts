@@ -25,6 +25,7 @@ export type ProtectedContextKey =
   | "getQuery"
   | "queryObject"
   | "getOrCreateRequestContainer"
+  | "getRequestContainer"
   | "resolve"
   | "set"
   | "get"
@@ -57,6 +58,7 @@ export const PROTECTED_CONTEXT_KEYS: ReadonlySet<string> = new Set<string>([
   "getQuery",
   "queryObject",
   "getOrCreateRequestContainer",
+  "getRequestContainer",
   "resolve",
   "set",
   "get",
@@ -197,6 +199,13 @@ export class RequestContext {
       }
     }
     return obj;
+  }
+
+  /**
+   * Returns the per-request DI container if one has been created for this request.
+   */
+  getRequestContainer(): RequestContainer | undefined {
+    return this.requestContainer;
   }
 
   /**
