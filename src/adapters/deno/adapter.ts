@@ -1,6 +1,7 @@
 import type { App } from "../../core/application.ts";
 import { ModwireError } from "../../core/errors.ts";
 import type { ListenOptions, ServerHandle } from "../../core/types.ts";
+import type { WsRawSocket } from "../../core/ws-bridge.ts";
 import { formatStartupBanner, isDevMode } from "../../logging/dev-logger.ts";
 
 export type DenoServeOptions = ListenOptions;
@@ -18,6 +19,10 @@ interface DenoGlobal {
       info?: { readonly remoteAddr?: { readonly hostname?: string } },
     ) => Response | Promise<Response>,
   ): DenoHttpServer;
+  upgradeWebSocket?(request: Request): {
+    readonly socket: WebSocket;
+    readonly response: Response;
+  };
   addSignalListener?(signal: string, handler: () => void): void;
   removeSignalListener?(signal: string, handler: () => void): void;
 }
@@ -44,10 +49,56 @@ export async function serve(
   const port = options.port ?? 3000;
   const controller = new AbortController();
 
+  const wsBridge = app.getWebSocketBridge();
+
   const server = deno.serve(
     { port, hostname, signal: controller.signal },
-    (request, info) =>
-      app.fetch(request, { remoteAddress: info?.remoteAddr?.hostname }),
+    async (request, info) => {
+      const remoteAddress = info?.remoteAddr?.hostname;
+      if (
+        wsBridge &&
+        typeof deno.upgradeWebSocket === "function" &&
+        request.headers.get("upgrade")?.toLowerCase() === "websocket"
+      ) {
+        const decision = await wsBridge.prepareUpgrade(request, {
+          remoteAddress,
+        });
+        if (decision.kind === "reject") {
+          return decision.response;
+        }
+        if (decision.kind === "upgrade") {
+          const { socket, response } = deno.upgradeWebSocket(request);
+          const rawSocket: WsRawSocket = {
+            send(data) {
+              socket.send(data as string | Uint8Array<ArrayBuffer>);
+            },
+            close(code, reason) {
+              socket.close(code, reason);
+            },
+          };
+          socket.onopen = () => {
+            void decision.prepared.onOpen(rawSocket);
+          };
+          socket.onmessage = (ev) => {
+            const payload =
+              typeof ev.data === "string"
+                ? ev.data
+                : ev.data instanceof ArrayBuffer
+                  ? new Uint8Array(ev.data)
+                  : new Uint8Array();
+            void decision.prepared.onMessage(payload);
+          };
+          socket.onclose = (ev) => {
+            void decision.prepared.onClose(ev.code, ev.reason);
+          };
+          socket.onerror = () => {
+            void decision.prepared.onError(new Error("WebSocket error"));
+          };
+          return response;
+        }
+      }
+      return app.fetch(request, { remoteAddress });
+    },
   );
 
   const actualPort = server.addr.port;

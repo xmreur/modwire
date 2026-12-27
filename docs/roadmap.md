@@ -13,6 +13,7 @@
 - **Database Module (`modwire/database` & `modwire/database/bun`)**: `DatabaseModule.forRoot()` / `forRootAsync()`, `@InjectDb()`, NeoORM first-class support, `PrismaAdapter`, `DrizzleAdapter`, `TypeOrmAdapter`, `BunSqlDriver`, `BunSqliteDriver` (WAL/foreignKeys/busyTimeout, concurrent transaction serialization, nested savepoints), `ping(timeoutMs)`, and startup `retry` backoff.
 - **Caching Module (`modwire/cache`)**: `CacheModule.forRoot()` / `forRootAsync()`, `@InjectCache()`, bounded O(1) LRU `MemoryCacheStore`, zero-dependency multi-client `RedisCacheStore` (Bun `RedisClient`, `ioredis`, `node-redis`, Upstash), stampede-safe `CacheService.wrap()`, `ping(timeoutMs)`, and `cacheMiddleware()`.
 - **Queues Module (`modwire/queues`)**: `QueueModule.forRoot()` / `forRootAsync()` / `register()`, `@InjectQueue()`, DI `QueueWorker` & inline workers, priority/delay/deduplication/retries/backoff/timeouts, `MemoryQueueDriver`, zero-dependency `RedisQueueDriver`, producer-only mode, and graceful shutdown draining.
+- **WebSockets Module (`modwire/ws`)**: `WsModule.forRoot()` / `register()`, `@WebSocketGateway()`, `@OnConnect`/`@OnMessage`/`@OnDisconnect`/`@OnError`, `onUpgrade` auth guards, `WsServer` rooms & broadcasting, Standard Schema validation, and native Bun/Node.js (zero-dep RFC 6455)/Deno runtime adapter upgrades.
 - **Runtime Adapters**: `modwire/adapters/bun`, `modwire/adapters/node`, and `modwire/adapters/deno`.
 
 ## Planned Modular Extensions
@@ -20,4 +21,3 @@
 These official optional modules are planned outside core so `modwire` remains lean and zero-dependency:
 
 - **Events (`modwire/events`)**: Typed in-process & distributed event bus
-- **WebSockets (`modwire/ws`)**: First-class WebSocket gateways built on runtime adapters

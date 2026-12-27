@@ -76,6 +76,11 @@
       "bun": "./src/queues/index.ts",
       "types": "./dist/queues/index.d.ts",
       "import": "./dist/queues/index.js"
+    },
+    "./ws": {
+      "bun": "./src/ws/index.ts",
+      "types": "./dist/ws/index.d.ts",
+      "import": "./dist/ws/index.js"
     }
   },
   "workspaces": [
