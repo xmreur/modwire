@@ -1,0 +1,110 @@
+# CLI Reference (`modwire-cli`)
+
+`modwire-cli` provides the `modwire` (and short alias `mw`) commands for scaffolding, code generation, incremental development, TypeScript 7 OpenAPI analysis, and production builds.
+
+It runs natively on **Node.js 22+**, **Bun**, and **Deno**, and automatically detects your **project's runtime** (`bun`, `deno`, or `node`) when launching `dev`, `run`, and `build` (override anytime via `MODWIRE_RUNTIME=bun|node|deno`).
+
+## Installation
+
+```bash
+bun add -g modwire-cli   # or: npm i -g modwire-cli / pnpm add -g modwire-cli
+```
+
+---
+
+## Project & Code Generation
+
+### `modwire new <name>` (alias: `n`)
+
+Scaffolds a complete Modwire project and prompts for your preferred package manager (`bun`, `pnpm`, `yarn`, or `npm`). Tailors `package.json`, `tsconfig.json`, and `tests/app.test.ts` to the selected runtime (`bun:test` for Bun; `tsx` + `node:test` for Node.js).
+
+```bash
+modwire new my-api
+modwire new my-api --pm pnpm --no-docs
+modwire new my-api --skip-install --dry-run
+```
+
+| Flag | Description |
+| --- | --- |
+| `--pm <bun\|pnpm\|yarn\|npm>` | Package manager to use (skips interactive prompt) |
+| `--no-docs` | Skip enabling Scalar `/docs` in `src/main.ts` |
+| `--skip-install` | Skip running `<pm> install` |
+| `--local <modwire-dir>` | Point dependencies to a local Modwire checkout |
+| `--dry-run` | Preview files without writing to disk |
+| `--force` | Overwrite an existing directory |
+
+### `modwire generate <schematic> <name>` (alias: `g`)
+
+Generates clean, zero-dead-code files and **automatically imports and registers** them into the nearest `@Module()` (unless `--skip-import` is passed).
+
+| Schematic | Aliases | Generated Files | Auto-Wires Into |
+| --- | --- | --- | --- |
+| `module` | `mo` | `<name>.module.ts` | Nearest `@Module()` `imports` |
+| `controller` | `co` | `<name>.controller.ts`, `<name>.controller.test.ts` | Nearest `@Module()` `controllers` |
+| `provider` | `pr`, `service`, `s` | `<name>.service.ts`, `<name>.service.test.ts` | Nearest `@Module()` `providers` |
+| `middleware` | `mi` | `<name>.middleware.ts` | — |
+| `resource` | `res` | `<name>.types.ts`, `<name>.service.ts`, `<name>.controller.ts`, `<name>.module.ts`, `<name>.test.ts` | Nearest `@Module()` `imports` |
+
+#### Resource Naming & Plug-and-Play Sub-Modules
+
+- Resource prefixes match the exact name you pass: `mw g res auth` → `prefix: "/auth"`, `mw g res users` → `prefix: "/users"`.
+- Resources place `prefix: "/<name>"` on `@Module(...)` and `@Controller("/")` on their controller, so nested sub-modules automatically inherit their parent's prefix:
+
+```bash
+mw g res auth              # Creates src/auth/* (prefix: "/auth"), wired into AppModule
+mw g res auth/sessions     # Creates src/auth/sessions/* (prefix: "/sessions"), wired into AuthModule -> /auth/sessions
+```
+
+#### Generator Flags
+
+| Flag | Description |
+| --- | --- |
+| `--path <dir>` | Base directory (default: `src`) |
+| `--scope <singleton\|request\|transient>` | DI scope for `provider` or `middleware --class` |
+| `--class` | Generate DI class middleware (`implements ModwireMiddleware`) instead of function `Middleware` |
+| `--flat` | Generate files directly in `--path` without creating a subfolder |
+| `--no-spec` | Skip generating `.test.ts` files |
+| `--skip-import` | Do not auto-wire into the nearest `@Module()` |
+| `--dry-run` | Preview file writes and `@Module()` edits without modifying disk |
+| `--force` | Overwrite existing files |
+
+---
+
+## Development, Checking, OpenAPI & Build
+
+All analysis commands default to `src/main.ts` (falling back to `src/index.ts`, then `index.ts`) and scope root-module & global-prefix detection strictly to that entry app so unrelated test fixtures or secondary apps are never mixed in.
+
+### `modwire dev`
+Watches TypeScript files, incrementally re-analyzes with TypeScript 7 `Snapshot.update()`, writes `.modwire/metadata.json` and `.modwire/context.d.ts`, restarts the app cleanly (`SIGTERM` → `SIGKILL` guard), enables `MODWIRE_DEV=1` request logging, and exits cleanly on `Ctrl-C`.
+
+```bash
+modwire dev [--entry src/main.ts] [--tsconfig tsconfig.json]
+```
+
+### `modwire check`
+Runs full TypeScript 7 type checking, decorator & metadata validation, updates `.modwire/context.d.ts`, and exits non-zero on any error diagnostic.
+
+```bash
+modwire check [--entry src/main.ts] [--tsconfig tsconfig.json]
+```
+
+### `modwire openapi`
+Extracts metadata, writes `.modwire/metadata.json` and `.modwire/context.d.ts`, and outputs the OpenAPI 3.1 JSON specification to `--out` (or stdout).
+
+```bash
+modwire openapi --out openapi.json --title "My API" --version "1.0.0"
+```
+
+### `modwire build`
+Runs type checking + metadata extraction, bundles the production app into `--outdir` (default: `dist`) using `Bun.build` (for Bun projects) or `tsc` (for Node.js / Deno projects), and copies `metadata.json` alongside the bundle.
+
+```bash
+modwire build [--entry src/main.ts] [--outdir dist]
+```
+
+### `modwire run`
+Ensures `.modwire/metadata.json` exists (unless `--skip-analyze`) and executes the entry point using the project's runtime.
+
+```bash
+modwire run [--entry src/main.ts] [--skip-analyze]
+```
