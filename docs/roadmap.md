@@ -14,10 +14,9 @@
 - **Caching Module (`modwire/cache`)**: `CacheModule.forRoot()` / `forRootAsync()`, `@InjectCache()`, bounded O(1) LRU `MemoryCacheStore`, zero-dependency multi-client `RedisCacheStore` (Bun `RedisClient`, `ioredis`, `node-redis`, Upstash), stampede-safe `CacheService.wrap()`, `ping(timeoutMs)`, and `cacheMiddleware()`.
 - **Queues Module (`modwire/queues`)**: `QueueModule.forRoot()` / `forRootAsync()` / `register()`, `@InjectQueue()`, DI `QueueWorker` & inline workers, priority/delay/deduplication/retries/backoff/timeouts, `MemoryQueueDriver`, zero-dependency `RedisQueueDriver`, producer-only mode, and graceful shutdown draining.
 - **WebSockets Module (`modwire/ws`)**: `WsModule.forRoot()` / `register()`, `@WebSocketGateway()`, `@OnConnect`/`@OnMessage`/`@OnDisconnect`/`@OnError`, `onUpgrade` auth guards, `WsServer` rooms & broadcasting, Standard Schema validation, and native Bun/Node.js (zero-dep RFC 6455)/Deno runtime adapter upgrades.
+- **Events Module (`modwire/events`)**: `EventsModule.forRoot()` / `forRootAsync()` / `register()`, typed `EventBus<TEvents>`, `@OnEvent` & dot-wildcard matching, `emit()` / `emitSync()` / `waitFor()`, `MemoryEventTransport`, and zero-dependency distributed `RedisEventTransport`.
 - **Runtime Adapters**: `modwire/adapters/bun`, `modwire/adapters/node`, and `modwire/adapters/deno`.
 
-## Planned Modular Extensions
+## Future Exploration
 
-These official optional modules are planned outside core so `modwire` remains lean and zero-dependency:
-
-- **Events (`modwire/events`)**: Typed in-process & distributed event bus
+All v0.1 core & official modular extensions (`modwire/database`, `modwire/cache`, `modwire/queues`, `modwire/ws`, `modwire/events`) have shipped! Future work will focus on ecosystem polish, additional official drivers/transports, and community-requested adapters.
