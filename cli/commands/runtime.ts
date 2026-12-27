@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 
@@ -185,19 +185,92 @@ export function findLocalBin(
 }
 
 /**
+ * Detects the target runtime for the user's project (`bun`, `deno`, or `node`).
+ *
+ * Because `modwire` ships with a `#!/usr/bin/env node` shebang, the CLI process
+ * itself often runs under Node.js even when invoked inside a Bun project (e.g.
+ * `bun run dev` or `bun modwire dev`). Inspecting the project markers ensures
+ * we spawn the right runtime with full `emitDecoratorMetadata` support.
+ */
+export function detectProjectRuntime(cwd: string): CliRuntime {
+  const override = process.env.MODWIRE_RUNTIME?.toLowerCase();
+  if (override === "bun" || override === "deno" || override === "node") {
+    return override;
+  }
+
+  const cliRuntime = detectRuntime();
+  if (cliRuntime === "bun" || cliRuntime === "deno") {
+    return cliRuntime;
+  }
+
+  const ua = process.env.npm_config_user_agent ?? "";
+  if (ua.startsWith("bun/") && isCommandAvailable("bun")) {
+    return "bun";
+  }
+
+  if (
+    (existsSync(path.join(cwd, "deno.json")) ||
+      existsSync(path.join(cwd, "deno.jsonc"))) &&
+    isCommandAvailable("deno")
+  ) {
+    return "deno";
+  }
+
+  if (
+    (existsSync(path.join(cwd, "bun.lock")) ||
+      existsSync(path.join(cwd, "bun.lockb")) ||
+      existsSync(path.join(cwd, "bunfig.toml"))) &&
+    isCommandAvailable("bun")
+  ) {
+    return "bun";
+  }
+
+  const pkgPath = path.join(cwd, "package.json");
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+        scripts?: Record<string, string>;
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      const usesBun =
+        Boolean(pkg.devDependencies?.["@types/bun"]) ||
+        Boolean(pkg.dependencies?.["@types/bun"]) ||
+        Boolean(pkg.scripts?.start?.trim().startsWith("bun ")) ||
+        Boolean(pkg.scripts?.test?.trim().startsWith("bun "));
+      if (usesBun && isCommandAvailable("bun")) {
+        return "bun";
+      }
+    } catch {
+      // Ignore malformed package.json
+    }
+  }
+
+  return "node";
+}
+
+/**
  * Resolves the command + arguments to execute a Modwire application entry file
- * on the active runtime (`bun`, `deno`, or `node` with `tsx` fallback for `.ts`).
+ * on the project's runtime (`bun`, `deno`, or `node` with `tsx` fallback for `.ts`).
  */
 export function getEntryRunCommand(
   entry: string,
   cwd: string,
 ): { readonly command: string; readonly args: readonly string[] } {
-  const runtime = detectRuntime();
-  if (runtime === "bun") {
-    return { command: process.execPath, args: ["run", entry] };
+  const cliRuntime = detectRuntime();
+  const projectRuntime = detectProjectRuntime(cwd);
+
+  if (projectRuntime === "bun") {
+    return {
+      command: cliRuntime === "bun" ? process.execPath : "bun",
+      args: ["run", entry],
+    };
   }
-  if (runtime === "deno") {
-    return { command: process.execPath, args: ["run", "-A", entry] };
+  if (projectRuntime === "deno") {
+    return {
+      command: cliRuntime === "deno" ? process.execPath : "deno",
+      args: ["run", "-A", entry],
+    };
   }
 
   if (
