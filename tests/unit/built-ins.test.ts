@@ -200,4 +200,63 @@ describe("Plugins, Config, Logging & Security Utilities", () => {
     const parsedLog = JSON.parse(logs[0]!) as { level: string; status: number };
     expect(parsedLog.level).toBe("info");
   });
+
+  test("corsMiddleware refuses credentials: true without an explicit origin and never echoes untrusted origins", async () => {
+    expect(() => corsMiddleware({ credentials: true })).toThrow(
+      /credentials: true/,
+    );
+    expect(() => corsMiddleware({ origin: "*", credentials: true })).toThrow(
+      /credentials: true/,
+    );
+    expect(() => corsMiddleware({ origin: ["*"], credentials: true })).toThrow(
+      /credentials: true/,
+    );
+    expect(() => corsMiddleware({ origin: [], credentials: true })).toThrow(
+      /credentials: true/,
+    );
+
+    @Controller("/cors-strict")
+    class CorsStrictController {
+      @Get("/")
+      index() {
+        return { ok: true };
+      }
+    }
+
+    @Module({ controllers: [CorsStrictController] })
+    class CorsStrictModule {}
+
+    const app = new App({
+      module: CorsStrictModule,
+      middleware: [
+        corsMiddleware({
+          origin: "https://trusted.example",
+          credentials: true,
+        }),
+      ],
+    });
+    await app.init();
+
+    const evilRes = await app.fetch(
+      new Request("http://localhost/cors-strict", {
+        headers: { origin: "https://evil.example" },
+      }),
+    );
+    expect(evilRes.headers.get("access-control-allow-origin")).toBeNull();
+    expect(evilRes.headers.get("access-control-allow-credentials")).toBeNull();
+
+    const trustedRes = await app.fetch(
+      new Request("http://localhost/cors-strict", {
+        headers: { origin: "https://trusted.example" },
+      }),
+    );
+    expect(trustedRes.headers.get("access-control-allow-origin")).toBe(
+      "https://trusted.example",
+    );
+    expect(trustedRes.headers.get("access-control-allow-credentials")).toBe(
+      "true",
+    );
+
+    await app.close();
+  });
 });

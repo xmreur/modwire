@@ -1,4 +1,4 @@
-import { TooManyRequestsError } from "../core/errors.ts";
+import { ModwireError, TooManyRequestsError } from "../core/errors.ts";
 import type { Middleware } from "../middleware/middleware.ts";
 
 export interface CorsOptions {
@@ -11,6 +11,20 @@ export interface CorsOptions {
 }
 
 export function corsMiddleware(options: CorsOptions = {}): Middleware {
+  if (options.credentials) {
+    const isWildcardOrEmpty =
+      !options.origin ||
+      options.origin === "*" ||
+      (Array.isArray(options.origin) &&
+        (options.origin.length === 0 || options.origin.includes("*")));
+    if (isWildcardOrEmpty) {
+      throw new ModwireError(
+        "INVALID_CORS_CONFIG",
+        'CORS "credentials: true" requires an explicit "origin" (string, non-wildcard string[], or validator function) and cannot be combined with wildcard "*".',
+      );
+    }
+  }
+
   const allowedMethods = (
     options.methods ?? ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
   ).join(", ");
@@ -19,7 +33,7 @@ export function corsMiddleware(options: CorsOptions = {}): Middleware {
 
   const resolveOrigin = (reqOrigin: string | null): string | null => {
     if (!options.origin || options.origin === "*") {
-      return options.credentials && reqOrigin ? reqOrigin : "*";
+      return "*";
     }
     if (!reqOrigin) return null;
     if (typeof options.origin === "string") {
@@ -41,9 +55,9 @@ export function corsMiddleware(options: CorsOptions = {}): Middleware {
         if (allowOrigin !== "*") {
           headers.append("vary", "Origin");
         }
-      }
-      if (options.credentials) {
-        headers.set("access-control-allow-credentials", "true");
+        if (options.credentials) {
+          headers.set("access-control-allow-credentials", "true");
+        }
       }
       if (exposedHeaders) {
         headers.set("access-control-expose-headers", exposedHeaders);
