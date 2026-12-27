@@ -278,7 +278,12 @@ export class ProjectAnalyzer {
     const fileNames = await program.getSourceFileNames();
     const modules = new Map<string, ParsedModuleInfo>();
     const controllers = new Map<string, ParsedControllerInfo>();
-    let detectedGlobalPrefix = "";
+    const entryFileSet = new Set(
+      (options.rootFiles ?? []).map((f) => path.resolve(cwd, f)),
+    );
+    const hasExplicitEntries = entryFileSet.size > 0;
+    const perFileGlobalPrefix = new Map<string, string>();
+    const bootstrappedModules = new Map<string, string[]>(); // fileName -> root module names
     const userFiles: SourceFile[] = [];
 
     for (const fileName of fileNames) {
@@ -295,18 +300,63 @@ export class ProjectAnalyzer {
       }
       userFiles.push(sourceFile);
 
-      if (!detectedGlobalPrefix) {
-        walkNodes(sourceFile, (node) => {
-          if (detectedGlobalPrefix || !isCallExpression(node)) return;
+      const resolvedFileName = path.resolve(fileName);
+      walkNodes(sourceFile, (node) => {
+        if (isCallExpression(node)) {
           if (
             isPropertyAccessExpression(node.expression) &&
             node.expression.name.text === "setGlobalPrefix"
           ) {
             const p = getStringLiteralValue(node.arguments[0]);
-            if (p) detectedGlobalPrefix = p;
+            if (p && !perFileGlobalPrefix.has(resolvedFileName)) {
+              perFileGlobalPrefix.set(resolvedFileName, p);
+            }
           }
-        });
-      }
+          // Detect ModwireFactory.create(AppModule) / App.create(AppModule)
+          if (
+            isPropertyAccessExpression(node.expression) &&
+            node.expression.name.text === "create" &&
+            isIdentifier(node.expression.expression) &&
+            (node.expression.expression.text === "ModwireFactory" ||
+              node.expression.expression.text === "App")
+          ) {
+            const modArg = node.arguments[0];
+            if (modArg && isIdentifier(modArg)) {
+              const list = bootstrappedModules.get(resolvedFileName) ?? [];
+              list.push(modArg.text);
+              bootstrappedModules.set(resolvedFileName, list);
+            }
+            const optsArg = node.arguments[1];
+            if (optsArg && isObjectLiteralExpression(optsArg)) {
+              const p = getStringLiteralValue(
+                getObjectProperty(optsArg, "prefix"),
+              );
+              if (p && !perFileGlobalPrefix.has(resolvedFileName)) {
+                perFileGlobalPrefix.set(resolvedFileName, p);
+              }
+            }
+          }
+        } else if (
+          isNewExpression(node) &&
+          isIdentifier(node.expression) &&
+          node.expression.text === "App" &&
+          node.arguments?.[0] &&
+          isObjectLiteralExpression(node.arguments[0])
+        ) {
+          const modProp = getObjectProperty(node.arguments[0], "module");
+          if (modProp && isIdentifier(modProp)) {
+            const list = bootstrappedModules.get(resolvedFileName) ?? [];
+            list.push(modProp.text);
+            bootstrappedModules.set(resolvedFileName, list);
+          }
+          const prefixProp = getStringLiteralValue(
+            getObjectProperty(node.arguments[0], "prefix"),
+          );
+          if (prefixProp && !perFileGlobalPrefix.has(resolvedFileName)) {
+            perFileGlobalPrefix.set(resolvedFileName, prefixProp);
+          }
+        }
+      });
 
       for (const stmt of sourceFile.statements) {
         if (!isClassDeclaration(stmt) || !stmt.name) continue;
@@ -394,14 +444,64 @@ export class ProjectAnalyzer {
       }
     }
 
-    const rootModules: ParsedModuleInfo[] = [];
+    const rootModules: Array<{ mod: ParsedModuleInfo; globalPrefix: string }> = [];
     if (options.rootModuleName) {
       const explicit = modules.get(options.rootModuleName);
-      if (explicit) rootModules.push(explicit);
+      if (explicit) {
+        const entryPrefix =
+          [...entryFileSet]
+            .map((f) => perFileGlobalPrefix.get(f))
+            .find((p): p is string => Boolean(p)) ??
+          perFileGlobalPrefix.get(path.resolve(explicit.file)) ??
+          "";
+        rootModules.push({ mod: explicit, globalPrefix: entryPrefix });
+      }
+    } else if (hasExplicitEntries) {
+      // 1. Prefer modules explicitly bootstrapped in the entry file(s)
+      const seenRoots = new Set<string>();
+      for (const entryPath of entryFileSet) {
+        const entryPrefix = perFileGlobalPrefix.get(entryPath) ?? "";
+        const entryBoots = bootstrappedModules.get(entryPath) ?? [];
+        for (const modName of entryBoots) {
+          const mod = modules.get(modName);
+          if (mod && !seenRoots.has(mod.name)) {
+            seenRoots.add(mod.name);
+            rootModules.push({ mod, globalPrefix: entryPrefix });
+          }
+        }
+      }
+      // 2. Fallback: non-imported modules declared directly in the entry file(s)
+      if (rootModules.length === 0) {
+        for (const mod of modules.values()) {
+          const resolvedModFile = path.resolve(mod.file);
+          if (entryFileSet.has(resolvedModFile) && !importedSet.has(mod.name)) {
+            rootModules.push({
+              mod,
+              globalPrefix: perFileGlobalPrefix.get(resolvedModFile) ?? "",
+            });
+          }
+        }
+      }
+      // 3. Final fallback: non-imported modules in the program (scoped to entry prefix only)
+      if (rootModules.length === 0) {
+        const entryPrefix =
+          [...entryFileSet]
+            .map((f) => perFileGlobalPrefix.get(f))
+            .find((p): p is string => Boolean(p)) ?? "";
+        for (const mod of modules.values()) {
+          if (!importedSet.has(mod.name)) {
+            rootModules.push({ mod, globalPrefix: entryPrefix });
+          }
+        }
+      }
     } else {
+      // No explicit entry file: apply each root module's own file prefix only (never bleed across apps)
       for (const mod of modules.values()) {
         if (!importedSet.has(mod.name)) {
-          rootModules.push(mod);
+          rootModules.push({
+            mod,
+            globalPrefix: perFileGlobalPrefix.get(path.resolve(mod.file)) ?? "",
+          });
         }
       }
     }
@@ -456,12 +556,9 @@ export class ProjectAnalyzer {
       stack.delete(mod.name);
     };
 
-    const initialPrefix = detectedGlobalPrefix
-      ? normalizePath(detectedGlobalPrefix)
-      : "";
-
-    for (const root of rootModules) {
-      await walkModule(root, initialPrefix, [], new Set());
+    for (const { mod, globalPrefix } of rootModules) {
+      const initialPrefix = globalPrefix ? normalizePath(globalPrefix) : "";
+      await walkModule(mod, initialPrefix, [], new Set());
     }
 
     // Fallback: if controllers exist without any @Module in the analyzed files

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ProjectAnalyzer } from "../../cli/compiler/analyzer.ts";
@@ -308,6 +308,96 @@ class AppModule {}
       expect(dts).toContain("interface RequestContextExtensions");
       expect(dts).toContain('user: import("../auth.types.ts").AuthUser;');
       expect(dts).toContain("tenantId: string;");
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("modwire openapi defaults to src/main.ts and does not mix unrelated modules or prefixes from other files", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-root-iso-"));
+    try {
+      const srcDir = path.join(tmpDir, "src");
+      const testsDir = path.join(tmpDir, "tests");
+      await mkdir(srcDir, { recursive: true });
+      await mkdir(testsDir, { recursive: true });
+      const srcImport = path.join(REPO_ROOT, "src/index.ts");
+
+      await writeFile(
+        path.join(tmpDir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            target: "ESNext",
+            module: "Preserve",
+            moduleResolution: "bundler",
+            experimentalDecorators: true,
+            emitDecoratorMetadata: true,
+            noEmit: true,
+            skipLibCheck: true,
+          },
+        }),
+        "utf8",
+      );
+
+      await writeFile(
+        path.join(srcDir, "main.ts"),
+        `import { Controller, Get, Module, ModwireFactory } from "${srcImport}";
+
+@Controller("/users")
+export class UsersController {
+  @Get("/")
+  list(): { ok: boolean } { return { ok: true }; }
+}
+
+@Module({ controllers: [UsersController] })
+export class AppModule {}
+
+export async function bootstrap() {
+  const app = await ModwireFactory.create(AppModule);
+  app.setGlobalPrefix("/api/v1");
+  return app;
+}
+`,
+        "utf8",
+      );
+
+      // Unrelated fixture in tests/ with its own @Module and global prefix
+      await writeFile(
+        path.join(testsDir, "fixture.ts"),
+        `import { Controller, Get, Module, ModwireFactory } from "${srcImport}";
+
+@Controller("/fixture-only")
+class FixtureController {
+  @Get("/")
+  ping(): { fixture: boolean } { return { fixture: true }; }
+}
+
+@Module({ prefix: "/api/v1", controllers: [FixtureController] })
+class FixtureModule {}
+
+export async function runFixture() {
+  const app = await ModwireFactory.create(FixtureModule);
+  app.setGlobalPrefix("/wrong");
+  return app;
+}
+`,
+        "utf8",
+      );
+
+      const outFile = path.join(tmpDir, "openapi.json");
+      // No --entry passed -> must default to src/main.ts and ignore tests/fixture.ts
+      const code = await runCli([
+        "openapi",
+        "--cwd",
+        tmpDir,
+        "--out",
+        outFile,
+      ]);
+      expect(code).toBe(0);
+
+      const doc = JSON.parse(await readFile(outFile, "utf8")) as {
+        paths: Record<string, unknown>;
+      };
+      expect(Object.keys(doc.paths)).toEqual(["/api/v1/users"]);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
