@@ -6,7 +6,7 @@ import {
   formatDiagnosticsReport,
   hasErrorDiagnostics,
 } from "../compiler/diagnostics.ts";
-import { writeMetadataArtifact } from "./shared.ts";
+import { resolveEntryFile, writeMetadataArtifact } from "./shared.ts";
 
 export interface OpenApiCommandOptions {
   readonly cwd: string;
@@ -20,12 +20,13 @@ export interface OpenApiCommandOptions {
 export async function runOpenApiCommand(
   options: OpenApiCommandOptions,
 ): Promise<number> {
+  const entry = resolveEntryFile(options.cwd, options.entry);
   const analyzer = new ProjectAnalyzer();
   try {
     const metadata = await analyzer.analyze({
       cwd: options.cwd,
       tsconfigPath: options.tsconfig,
-      rootFiles: options.entry ? [options.entry] : undefined,
+      rootFiles: [entry],
     });
 
     if (metadata.diagnostics.length > 0) {

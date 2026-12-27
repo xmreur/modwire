@@ -3,7 +3,7 @@ import {
   formatDiagnosticsReport,
   hasErrorDiagnostics,
 } from "../compiler/diagnostics.ts";
-import { writeContextTypesArtifact } from "./shared.ts";
+import { resolveEntryFile, writeContextTypesArtifact } from "./shared.ts";
 
 export interface CheckCommandOptions {
   readonly cwd: string;
@@ -14,12 +14,13 @@ export interface CheckCommandOptions {
 export async function runCheckCommand(
   options: CheckCommandOptions,
 ): Promise<number> {
+  const entry = resolveEntryFile(options.cwd, options.entry);
   const analyzer = new ProjectAnalyzer();
   try {
     const metadata = await analyzer.analyze({
       cwd: options.cwd,
       tsconfigPath: options.tsconfig,
-      rootFiles: options.entry ? [options.entry] : undefined,
+      rootFiles: [entry],
       includeTypeCheckDiagnostics: true,
     });
 
