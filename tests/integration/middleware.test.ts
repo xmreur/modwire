@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   App,
   Controller,
+  Ctx,
   DependencyResolutionError,
   Get,
   Injectable,
@@ -155,5 +156,61 @@ describe("Enhanced Middleware Registration (Class DI & Route-Level)", () => {
 
     const app = new App({ module: BrokenModule });
     await expect(app.init()).rejects.toThrow(DependencyResolutionError);
+  });
+
+  test("ctx.set() attaches custom properties directly onto ctx and rejects protected keys", async () => {
+    const setUserMw: Middleware = async (ctx, next) => {
+      ctx.set("authUser", { id: "u1", role: "admin" });
+      ctx.set("tenantId", "acme");
+      return next();
+    };
+
+    const badOverwriteMw: Middleware = async (ctx, next) => {
+      // Runtime guard even if bypassed with `as never`
+      ctx.set("request" as never, "hijacked");
+      return next();
+    };
+
+    @Controller("/ctx-ext")
+    class CtxExtController {
+      @Get("/ok")
+      @UseMiddleware(setUserMw)
+      ok(@Ctx() ctx: RequestContext) {
+        return {
+          viaProp: (ctx as unknown as Record<string, unknown>).authUser,
+          viaGet: ctx.get<string>("tenantId"),
+        };
+      }
+
+      @Get("/bad")
+      @UseMiddleware(badOverwriteMw)
+      bad() {
+        return { ok: true };
+      }
+    }
+
+    @Module({ controllers: [CtxExtController] })
+    class CtxExtModule {}
+
+    const app = new App({ module: CtxExtModule, includeErrorDetails: true });
+    await app.init();
+
+    const okRes = await app.fetch(new Request("http://localhost/ctx-ext/ok"));
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({
+      viaProp: { id: "u1", role: "admin" },
+      viaGet: "acme",
+    });
+
+    const badRes = await app.fetch(new Request("http://localhost/ctx-ext/bad"));
+    expect(badRes.status).toBe(500);
+    const badBody = (await badRes.json()) as {
+      details?: { message?: string };
+    };
+    expect(badBody.details?.message).toContain(
+      'Cannot overwrite protected RequestContext property "request"',
+    );
+
+    await app.close();
   });
 });

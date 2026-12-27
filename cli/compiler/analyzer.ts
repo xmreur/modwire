@@ -15,6 +15,7 @@ import {
   type Project,
   type Snapshot,
   type SyntheticProjectId,
+  type Type,
 } from "typescript/async";
 import {
   SyntaxKind,
@@ -31,6 +32,7 @@ import {
 import {
   isArrayLiteralExpression,
   isArrowFunction,
+  isBinaryExpression,
   isCallExpression,
   isClassDeclaration,
   isDecorator,
@@ -49,16 +51,17 @@ import {
   isThrowStatement,
   isVariableDeclaration,
 } from "typescript/ast/is";
-import type {
-  AnalyzerDiagnostic,
-  ExtractedAppMetadata,
-  ExtractedBodyMetadata,
-  ExtractedErrorHint,
-  ExtractedParamMetadata,
-  ExtractedResponseMetadata,
-  ExtractedRouteMetadata,
-  HttpMethod,
-  OpenApiSecurityScheme,
+import {
+  PROTECTED_CONTEXT_KEYS,
+  type AnalyzerDiagnostic,
+  type ExtractedAppMetadata,
+  type ExtractedBodyMetadata,
+  type ExtractedErrorHint,
+  type ExtractedParamMetadata,
+  type ExtractedResponseMetadata,
+  type ExtractedRouteMetadata,
+  type HttpMethod,
+  type OpenApiSecurityScheme,
 } from "modwire";
 import { TypeToSchemaConverter } from "./type-converter.ts";
 
@@ -275,6 +278,7 @@ export class ProjectAnalyzer {
     const modules = new Map<string, ParsedModuleInfo>();
     const controllers = new Map<string, ParsedControllerInfo>();
     let detectedGlobalPrefix = "";
+    const userFiles: SourceFile[] = [];
 
     for (const fileName of fileNames) {
       if (fileName.endsWith(".d.ts") || fileName.includes("node_modules")) {
@@ -288,6 +292,7 @@ export class ProjectAnalyzer {
       ) {
         continue;
       }
+      userFiles.push(sourceFile);
 
       if (!detectedGlobalPrefix) {
         walkNodes(sourceFile, (node) => {
@@ -474,6 +479,12 @@ export class ProjectAnalyzer {
       }
     }
 
+    const contextExtensions = await this.extractContextExtensions(
+      userFiles,
+      checker,
+      cwd,
+    );
+
     diagnostics.push(...converter.diagnostics);
 
     if (ownsProgram) {
@@ -487,8 +498,178 @@ export class ProjectAnalyzer {
       routes,
       schemas: converter.schemas,
       ...(Object.keys(securitySchemes).length > 0 ? { securitySchemes } : {}),
+      ...(Object.keys(contextExtensions).length > 0
+        ? { contextExtensions }
+        : {}),
       diagnostics,
     };
+  }
+
+  /**
+   * Scans user source files for custom properties attached to `RequestContext`
+   * via `ctx.set("key", value)` or direct assignment `ctx.key = value`, and
+   * extracts their TypeScript types for auto-generating `.modwire/context.d.ts`.
+   */
+  private async extractContextExtensions(
+    userFiles: readonly SourceFile[],
+    checker: Checker,
+    cwd: string,
+  ): Promise<Record<string, string>> {
+    const collected = new Map<string, Set<string>>();
+    const metadataDir = path.resolve(cwd, ".modwire");
+
+    const isRequestContextExpr = async (expr: Expression): Promise<boolean> => {
+      try {
+        const exprType = await checker.getTypeAtLocation(expr);
+        const sym = await exprType.getSymbol();
+        if (sym?.name === "RequestContext") {
+          return true;
+        }
+        const typeStr = await checker.typeToString(exprType);
+        return typeStr === "RequestContext";
+      } catch {
+        return false;
+      }
+    };
+
+    const formatTypeForDts = async (type: Type): Promise<string> => {
+      // Widen top-level string/number/boolean literal types (e.g. ctx.set("tenantId", "acme") -> string)
+      if ((type.flags & TypeFlags.StringLiteral) !== 0) return "string";
+      if ((type.flags & TypeFlags.NumberLiteral) !== 0) return "number";
+      if ((type.flags & TypeFlags.BooleanLiteral) !== 0) return "boolean";
+
+      // Handle unions recursively so exported user types inside unions stay qualified
+      if ((type.flags & TypeFlags.Union) !== 0 && "types" in type) {
+        const unionTypes = (type as { types?: readonly Type[] }).types;
+        if (Array.isArray(unionTypes) && unionTypes.length > 0) {
+          const parts = new Set<string>();
+          for (const member of unionTypes) {
+            parts.add(await formatTypeForDts(member));
+          }
+          return [...parts].join(" | ");
+        }
+      }
+
+      // If this is a named exported type/interface/class from a user source file,
+      // emit `import("../src/...").TypeName` so `.modwire/context.d.ts` is self-contained.
+      const sym = (await type.getAliasSymbol?.()) ?? (await type.getSymbol());
+      const decl = sym?.valueDeclaration ?? sym?.declarations?.[0];
+      const declPath = decl?.path ? String(decl.path) : undefined;
+      if (
+        sym &&
+        sym.name &&
+        sym.name !== "__type" &&
+        sym.name !== "__object" &&
+        decl &&
+        declPath &&
+        !declPath.includes("node_modules") &&
+        !declPath.endsWith(".d.ts")
+      ) {
+        const resolvedDecl = await decl.resolve();
+        let isExported = false;
+        if (resolvedDecl && "modifiers" in resolvedDecl && resolvedDecl.modifiers) {
+          for (const m of resolvedDecl.modifiers as Iterable<{
+            kind: SyntaxKind;
+          }>) {
+            if (m.kind === SyntaxKind.ExportKeyword) {
+              isExported = true;
+              break;
+            }
+          }
+        }
+
+        if (isExported) {
+          let rel = path
+            .relative(metadataDir, declPath)
+            .replaceAll("\\", "/");
+          if (!rel.startsWith(".")) {
+            rel = `./${rel}`;
+          }
+          return `import("${rel}").${sym.name}`;
+        }
+      }
+
+      const raw = await checker.typeToString(type);
+      return raw && raw.trim().length > 0 ? raw : "unknown";
+    };
+
+    const recordProp = async (key: string, valueExpr: Expression) => {
+      if (!key || PROTECTED_CONTEXT_KEYS.has(key)) return;
+      try {
+        const valType = await checker.getTypeAtLocation(valueExpr);
+        const typeStr = await formatTypeForDts(valType);
+        let set = collected.get(key);
+        if (!set) {
+          set = new Set<string>();
+          collected.set(key, set);
+        }
+        set.add(typeStr);
+      } catch {
+        // Ignore unresolvable expressions
+      }
+    };
+
+    for (const sf of userFiles) {
+      const pending: Array<{ key: string; expr: Expression; target: Expression }> = [];
+
+      const visit = (node: Node): void => {
+        // Pattern 1: ctx.set("prop", valueExpr)
+        if (
+          isCallExpression(node) &&
+          isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === "set" &&
+          node.arguments.length >= 2
+        ) {
+          const keyArg = node.arguments[0]!;
+          const valArg = node.arguments[1]!;
+          const key =
+            isStringLiteral(keyArg) || isNoSubstitutionTemplateLiteral(keyArg)
+              ? keyArg.text
+              : undefined;
+          if (key && !PROTECTED_CONTEXT_KEYS.has(key)) {
+            pending.push({
+              key,
+              expr: valArg,
+              target: node.expression.expression,
+            });
+          }
+        }
+
+        // Pattern 2: ctx.prop = valueExpr
+        if (
+          isBinaryExpression(node) &&
+          node.operatorToken.kind === SyntaxKind.EqualsToken &&
+          isPropertyAccessExpression(node.left)
+        ) {
+          const key = node.left.name.text;
+          if (!PROTECTED_CONTEXT_KEYS.has(key)) {
+            pending.push({
+              key,
+              expr: node.right,
+              target: node.left.expression,
+            });
+          }
+        }
+
+        node.forEachChild(visit);
+      };
+
+      sf.forEachChild(visit);
+
+      for (const item of pending) {
+        if (await isRequestContextExpr(item.target)) {
+          await recordProp(item.key, item.expr);
+        }
+      }
+    }
+
+    const result: Record<string, string> = {};
+    for (const [key, types] of [...collected.entries()].sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      result[key] = [...types].join(" | ");
+    }
+    return result;
   }
 
   private async extractControllerRoutes(
