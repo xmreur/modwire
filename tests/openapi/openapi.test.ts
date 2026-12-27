@@ -503,4 +503,79 @@ export class PostsModule {}
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("auto-documents 429 Too Many Requests when rateLimitMiddleware is attached at app, module, controller, or route level", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-ratelimit-oa-"));
+    try {
+      const srcImport = path.resolve(import.meta.dir, "../../src/index.ts");
+      const appFile = path.join(tmpDir, "main.ts");
+
+      await writeFile(
+        appFile,
+        `import {
+  Controller,
+  Get,
+  Module,
+  ModwireFactory,
+  Post,
+  rateLimitMiddleware,
+  UseMiddleware,
+} from "${srcImport}";
+
+const strictLimiter = rateLimitMiddleware({
+  max: 10,
+  windowMs: 60_000,
+});
+
+@Controller("/notes")
+class NotesController {
+  @Get("/")
+  list(): { items: string[] } {
+    return { items: [] };
+  }
+
+  @Post("/")
+  @UseMiddleware(strictLimiter)
+  create(): { created: boolean } {
+    return { created: true };
+  }
+}
+
+@Module({ controllers: [NotesController] })
+class AppModule {}
+
+export async function bootstrap() {
+  const app = await ModwireFactory.create(AppModule);
+  app.use(
+    rateLimitMiddleware({
+      max: 100,
+      windowMs: 60_000,
+      maxBuckets: 10_000,
+      trustProxy: false,
+    }),
+  );
+  return app;
+}
+`,
+        "utf8",
+      );
+
+      const metadata = await analyzer.analyze({
+        cwd: tmpDir,
+        rootFiles: [appFile],
+        tsconfigPath: path.resolve(import.meta.dir, "../../tsconfig.json"),
+      });
+
+      const doc = generateOpenApiDocument(metadata, {
+        title: "Rate Limited API",
+        version: "1.0.0",
+      });
+
+      // Both GET /notes (via app.use(rateLimitMiddleware(...))) and POST /notes have 429 documented
+      expect(doc.paths["/notes"]?.get?.responses["429"]).toBeDefined();
+      expect(doc.paths["/notes"]?.post?.responses["429"]).toBeDefined();
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -40,12 +40,29 @@ async function setupTempProject(tmpDir: string): Promise<void> {
 
 describe("modwire CLI", () => {
   test("check command validates fixture without errors", async () => {
-    const code = await runCli(["check", "--entry", FIXTURE_FILE]);
-    expect(code).toBe(0);
+    const warnings: string[] = [];
+    const origError = console.error;
+    console.error = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      const code = await runCli(["check", "--entry", FIXTURE_FILE]);
+      expect(code).toBe(0);
+    } finally {
+      console.error = origError;
+    }
+    expect(warnings.some((w) => w.includes("MODWIRE_DYNAMIC_RESPONSE"))).toBe(
+      true,
+    );
   });
 
   test("openapi command writes .modwire/metadata.json and OpenAPI 3.1 output file", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-cli-test-"));
+    const warnings: string[] = [];
+    const origError = console.error;
+    console.error = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
     try {
       const outPath = path.join(tmpDir, "openapi.json");
       const code = await runCli([
@@ -63,6 +80,9 @@ describe("modwire CLI", () => {
       ]);
 
       expect(code).toBe(0);
+      expect(warnings.some((w) => w.includes("MODWIRE_DYNAMIC_RESPONSE"))).toBe(
+        true,
+      );
 
       const spec = JSON.parse(await readFile(outPath, "utf8")) as {
         openapi: string;
@@ -81,6 +101,7 @@ describe("modwire CLI", () => {
       expect(meta.version).toBe(1);
       expect(meta.routes.length).toBe(6);
     } finally {
+      console.error = origError;
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
