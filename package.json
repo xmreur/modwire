@@ -1,6 +1,6 @@
 {
   "name": "modwire",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Modular, explicit TypeScript backend framework with portable Fetch core, constructor DI, and automatic OpenAPI 3.1",
   "license": "MIT",
   "author": "xmreur",
