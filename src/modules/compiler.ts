@@ -52,6 +52,11 @@ export class ModuleCompiler {
     providerOverrides: readonly Provider[] = [],
   ): CompiledModuleGraph {
     const compiled = new Map<Constructor, CompiledModule>();
+    const mutableVisible = new Map<
+      Constructor,
+      Map<InjectionToken, VisibleProviderEntry>
+    >();
+    const globalModules: CompiledModule[] = [];
     const visiting: Constructor[] = [];
 
     const overrideMap = new Map<InjectionToken, NormalizedProvider>();
@@ -193,10 +198,38 @@ export class ModuleCompiler {
         middleware: meta.middleware,
       };
       compiled.set(moduleClass, result);
+      mutableVisible.set(moduleClass, visibleProviders);
+      if (meta.global) {
+        globalModules.push(result);
+      }
       return result;
     };
 
     const root = compileModule(rootModule);
+
+    // Propagate exports of `@Module({ global: true })` modules to all modules
+    // in the graph (own providers and direct imports take precedence).
+    if (globalModules.length > 0) {
+      const globalExports = new Map<InjectionToken, VisibleProviderEntry>();
+      for (const gMod of globalModules) {
+        for (const [token, entry] of gMod.exportedTokens) {
+          const prev = globalExports.get(token);
+          if (prev && prev.ownerModule !== entry.ownerModule) {
+            throw new ModuleCompilationError(
+              `Ambiguous global provider token ${formatToken(token)}: exported by both "${prev.ownerModule.name}" and "${entry.ownerModule.name}"`,
+            );
+          }
+          globalExports.set(token, entry);
+        }
+      }
+      for (const visibleMap of mutableVisible.values()) {
+        for (const [token, entry] of globalExports) {
+          if (!visibleMap.has(token)) {
+            visibleMap.set(token, entry);
+          }
+        }
+      }
+    }
 
     // Collect mounted controllers with cascaded prefixes and middleware.
     // Deduplicate (controllerClass, fullPrefix) so diamond imports of shared modules

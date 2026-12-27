@@ -11,12 +11,12 @@
 - Automatic OpenAPI 3.1 generation (interprocedural controller/service/middleware error scanning + built-in Scalar UI)
 - Runtime adapters for Bun, Node.js, and Deno
 - Standard Schema v1 validation, `autoCoerce`, `autoValidate`, `Test.createTestingModule()`, plugins, and built-in `Config`, `Logger`, and `Security` utilities
+- Modular `modwire/database` (NeoORM default integration, ORM pass-through, multi-connection tokens, health checks) and `modwire/database/bun` (`BunSqlDriver` & `BunSqliteDriver`)
 
 ## Planned Future Modules
 
 These official modular packages are intentionally deferred beyond the core framework release so the core stays lean and zero-dependency:
 
-- **Database**: Official database module & repository/transaction helpers (Drizzle / Prisma / Bun SQL adapters)
 - **Caching**: Pluggable cache module (in-memory LRU, Redis)
 - **Queues**: Background job queues & workers
 - **Events**: Typed in-process & distributed event bus
