@@ -9,6 +9,12 @@ export interface ModuleOptions {
   readonly exports?: readonly (InjectionToken | Constructor)[];
   readonly prefix?: string;
   readonly middleware?: readonly MiddlewareInput[];
+  /**
+   * When `true`, this module's exported providers become visible to all
+   * modules in the application graph without needing to be re-imported
+   * (similar to NestJS `@Global()`).
+   */
+  readonly global?: boolean;
 }
 
 export function Module(options: ModuleOptions = {}): ClassDecorator {
@@ -20,6 +26,7 @@ export function Module(options: ModuleOptions = {}): ClassDecorator {
       exports: options.exports ?? [],
       prefix: options.prefix,
       middleware: options.middleware ?? [],
+      global: options.global,
     });
   };
 }

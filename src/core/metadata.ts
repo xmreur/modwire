@@ -11,6 +11,7 @@ export interface ModuleMetadata {
   readonly exports: readonly (InjectionToken | Constructor)[];
   readonly prefix?: string;
   readonly middleware: readonly MiddlewareInput[];
+  readonly global?: boolean;
 }
 
 export interface ControllerMetadata {

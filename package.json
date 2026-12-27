@@ -56,6 +56,16 @@
       "bun": "./src/adapters/deno/index.ts",
       "types": "./dist/adapters/deno/index.d.ts",
       "import": "./dist/adapters/deno/index.js"
+    },
+    "./database": {
+      "bun": "./src/database/index.ts",
+      "types": "./dist/database/index.d.ts",
+      "import": "./dist/database/index.js"
+    },
+    "./database/bun": {
+      "bun": "./src/database/bun/index.ts",
+      "types": "./dist/database/bun/index.d.ts",
+      "import": "./dist/database/bun/index.js"
     }
   },
   "workspaces": [

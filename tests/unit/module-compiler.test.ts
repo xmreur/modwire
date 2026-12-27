@@ -137,4 +137,95 @@ describe("ModuleCompiler", () => {
       ModuleCompilationError,
     );
   });
+
+  test("propagates @Module({ global: true }) exports with own-provider and direct-import precedence", () => {
+    @Injectable()
+    class GlobalSvc {}
+
+    @Module({
+      global: true,
+      providers: [GlobalSvc],
+      exports: [GlobalSvc],
+    })
+    class GlobalMod {}
+
+    @Module({
+      providers: [GlobalSvc],
+      exports: [GlobalSvc],
+    })
+    class LocalOverrideMod {}
+
+    @Module({})
+    class ConsumerA {}
+
+    @Module({
+      imports: [LocalOverrideMod],
+    })
+    class ConsumerWithDirectImport {}
+
+    @Module({
+      providers: [GlobalSvc],
+    })
+    class ConsumerWithOwnProvider {}
+
+    @Module({
+      imports: [
+        GlobalMod,
+        ConsumerA,
+        ConsumerWithDirectImport,
+        ConsumerWithOwnProvider,
+      ],
+    })
+    class AppModule {}
+
+    const graph = new ModuleCompiler().compile(AppModule);
+
+    expect(
+      graph.modules.get(ConsumerA)!.visibleProviders.get(GlobalSvc)?.ownerModule,
+    ).toBe(GlobalMod);
+    expect(
+      graph.modules
+        .get(ConsumerWithDirectImport)!
+        .visibleProviders.get(GlobalSvc)?.ownerModule,
+    ).toBe(LocalOverrideMod);
+    expect(
+      graph.modules
+        .get(ConsumerWithOwnProvider)!
+        .visibleProviders.get(GlobalSvc)?.ownerModule,
+    ).toBe(ConsumerWithOwnProvider);
+  });
+
+  test("rejects ambiguous provider tokens exported by two global modules", () => {
+    @Injectable()
+    class SharedToken {}
+
+    @Module({
+      global: true,
+      providers: [SharedToken],
+      exports: [SharedToken],
+    })
+    class GlobalOne {}
+
+    @Module({
+      global: true,
+      providers: [SharedToken],
+      exports: [SharedToken],
+    })
+    class GlobalTwo {}
+
+    @Module({ imports: [GlobalOne] })
+    class BranchA {}
+
+    @Module({ imports: [GlobalTwo] })
+    class BranchB {}
+
+    @Module({
+      imports: [BranchA, BranchB],
+    })
+    class AppModule {}
+
+    expect(() => new ModuleCompiler().compile(AppModule)).toThrow(
+      /Ambiguous global provider token/,
+    );
+  });
 });

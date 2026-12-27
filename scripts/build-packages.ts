@@ -8,13 +8,15 @@ const CLI_DIST_DIR = path.join(ROOT, "cli", "dist");
 await rm(DIST_DIR, { recursive: true, force: true });
 await rm(CLI_DIST_DIR, { recursive: true, force: true });
 
-// 1. Build ESM JS outputs for `modwire` (core + Bun/Node/Deno adapters)
+// 1. Build ESM JS outputs for `modwire` (core + runtime adapters + database)
 const coreBuild = await Bun.build({
   entrypoints: [
     path.join(ROOT, "src/index.ts"),
     path.join(ROOT, "src/adapters/bun/index.ts"),
     path.join(ROOT, "src/adapters/node/index.ts"),
     path.join(ROOT, "src/adapters/deno/index.ts"),
+    path.join(ROOT, "src/database/index.ts"),
+    path.join(ROOT, "src/database/bun/index.ts"),
   ],
   root: path.join(ROOT, "src"),
   outdir: DIST_DIR,
@@ -22,7 +24,7 @@ const coreBuild = await Bun.build({
   format: "esm",
   splitting: true,
   sourcemap: "external",
-  external: ["node:*"],
+  external: ["node:*", "bun:*"],
 });
 
 if (!coreBuild.success) {
