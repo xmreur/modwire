@@ -3,6 +3,7 @@ import {
   App,
   AppError,
   Body,
+  BodyLimit,
   Controller,
   Cookies,
   Ctx,
@@ -459,5 +460,161 @@ describe("HTTP Execution Integration (app.fetch)", () => {
     );
     expect(customRes.status).toBe(503);
     expect((await customRes.json() as { custom: boolean }).custom).toBe(true);
+  });
+
+  test("enforces maxBodyBytes across JSON, multipart, and chunked streams with 413 PAYLOAD_TOO_LARGE, and supports ctx.bodyStream()", async () => {
+    @Controller("/upload")
+    class UploadController {
+      @Post("/json")
+      json(@Body() body: unknown) {
+        return { received: body };
+      }
+
+      @Post("/text")
+      text(@Body() body: string) {
+        return { length: body.length };
+      }
+
+      @Post("/multipart")
+      multipart(@Body() body: FormData) {
+        return { field: body.get("name") };
+      }
+
+      @BodyLimit(512)
+      @Post("/decorated-limit")
+      decoratedLimit(@Body() body: string) {
+        return { length: body.length };
+      }
+
+      @Post("/large-override")
+      async largeOverride(@Ctx() ctx: RequestContext) {
+        const text = await ctx.body<string>({ maxBodyBytes: 512 });
+        return { length: text.length };
+      }
+
+      @Post("/stream")
+      async stream(@Ctx() ctx: RequestContext) {
+        const bodyStream = ctx.bodyStream();
+        let total = 0;
+        if (bodyStream) {
+          const reader = bodyStream.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+          }
+        }
+        return { streamedBytes: total };
+      }
+    }
+
+    @Module({ controllers: [UploadController] })
+    class UploadModule {}
+
+    const app = new App({ module: UploadModule, maxBodyBytes: 64 });
+    await app.init();
+
+    // 1. Within limit succeeds
+    const okRes = await app.fetch(
+      new Request("http://localhost/upload/json", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ok: true }),
+      }),
+    );
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({ received: { ok: true } });
+
+    // 2. Declared Content-Length over limit -> 413 immediately
+    const overDeclared = await app.fetch(
+      new Request("http://localhost/upload/json", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": "999999",
+        },
+        body: JSON.stringify({ ok: true }),
+      }),
+    );
+    expect(overDeclared.status).toBe(413);
+    expect(((await overDeclared.json()) as { code: string }).code).toBe(
+      "PAYLOAD_TOO_LARGE",
+    );
+
+    // 3. Streaming body WITHOUT Content-Length cancels early on overflow -> 413
+    let chunksPulled = 0;
+    const hugeStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunksPulled++;
+        controller.enqueue(new Uint8Array(40).fill(97)); // 'a' * 40 per chunk
+        if (chunksPulled >= 100) {
+          controller.close();
+        }
+      },
+    });
+    const overStream = await app.fetch(
+      new Request("http://localhost/upload/text", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: hugeStream,
+      }),
+    );
+    expect(overStream.status).toBe(413);
+    expect(chunksPulled).toBeLessThan(10); // cancelled early, never read all 100 chunks
+
+    // 4. Multipart form-data over limit -> 413
+    const form = new FormData();
+    form.set("name", "x".repeat(200));
+    const overMultipart = await app.fetch(
+      new Request("http://localhost/upload/multipart", {
+        method: "POST",
+        body: form,
+      }),
+    );
+    expect(overMultipart.status).toBe(413);
+
+    // 5. @BodyLimit() decorator overrides app maxBodyBytes for @Body()
+    const decoratedOk = await app.fetch(
+      new Request("http://localhost/upload/decorated-limit", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: "d".repeat(200),
+      }),
+    );
+    expect(decoratedOk.status).toBe(200);
+    expect(await decoratedOk.json()).toEqual({ length: 200 });
+
+    const decoratedTooLarge = await app.fetch(
+      new Request("http://localhost/upload/decorated-limit", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: "d".repeat(600),
+      }),
+    );
+    expect(decoratedTooLarge.status).toBe(413);
+
+    // 6. Per-call override allows larger body on specific route
+    const overrideRes = await app.fetch(
+      new Request("http://localhost/upload/large-override", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: "b".repeat(200),
+      }),
+    );
+    expect(overrideRes.status).toBe(200);
+    expect(await overrideRes.json()).toEqual({ length: 200 });
+
+    // 6. ctx.bodyStream() streams without buffering or hitting maxBodyBytes
+    const streamRes = await app.fetch(
+      new Request("http://localhost/upload/stream", {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: new Uint8Array(256),
+      }),
+    );
+    expect(streamRes.status).toBe(200);
+    expect(await streamRes.json()).toEqual({ streamedBytes: 256 });
+
+    await app.close();
   });
 });

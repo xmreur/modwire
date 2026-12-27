@@ -152,6 +152,12 @@ export interface AppOptions {
    */
   readonly autoValidate?: boolean;
   /**
+   * Maximum allowed request body size in bytes when parsing via `@Body()` or `ctx.body()`
+   * (default: `1048576` / 1 MiB). Set to `Infinity` to disable the limit, or use
+   * `ctx.bodyStream()` / `@Req()` for unbounded streaming uploads.
+   */
+  readonly maxBodyBytes?: number;
+  /**
    * Provider overrides applied across the entire module graph (primarily used by `Test.createTestingModule()`).
    */
   readonly providerOverrides?: readonly Provider[];

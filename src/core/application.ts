@@ -186,6 +186,7 @@ export class App {
   private readonly adapter: ServerAdapter | undefined;
   private readonly autoCoerce: boolean;
   private readonly autoValidate: boolean;
+  private readonly maxBodyBytes: number | undefined;
   private readonly providerOverrides: readonly Provider[];
   private globalPrefix: string;
   private pluginProviders: Provider[] = [];
@@ -251,6 +252,7 @@ export class App {
     this.adapter = options.adapter;
     this.autoCoerce = options.autoCoerce ?? true;
     this.autoValidate = options.autoValidate ?? false;
+    this.maxBodyBytes = options.maxBodyBytes;
     this.providerOverrides = options.providerOverrides ?? [];
     this.errorHandler =
       options.errorHandler ??
@@ -668,6 +670,7 @@ export class App {
           config: this.config,
           container,
           ownerModule: this.rootModule,
+          maxBodyBytes: this.maxBodyBytes,
           createRequestContainer: () => new RequestContainer(),
         });
         try {
@@ -721,6 +724,7 @@ export class App {
         config: this.config,
         container,
         ownerModule: this.rootModule,
+        maxBodyBytes: this.maxBodyBytes,
         createRequestContainer: () => new RequestContainer(),
       });
 
@@ -757,6 +761,7 @@ export class App {
       config: this.config,
       container,
       ownerModule: route.ownerModule,
+      maxBodyBytes: route.maxBodyBytes ?? this.maxBodyBytes,
       requestContainer,
       createRequestContainer: () => new RequestContainer(),
     });

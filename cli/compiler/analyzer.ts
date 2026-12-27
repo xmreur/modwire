@@ -93,6 +93,7 @@ const KNOWN_HTTP_ERRORS: Record<string, { status: number; code: string }> = {
   NotFoundError: { status: 404, code: "NOT_FOUND" },
   MethodNotAllowedError: { status: 405, code: "METHOD_NOT_ALLOWED" },
   ConflictError: { status: 409, code: "CONFLICT" },
+  PayloadTooLargeError: { status: 413, code: "PAYLOAD_TOO_LARGE" },
   UnprocessableEntityError: { status: 422, code: "UNPROCESSABLE_ENTITY" },
   TooManyRequestsError: { status: 429, code: "TOO_MANY_REQUESTS" },
   InternalServerError: { status: 500, code: "INTERNAL_SERVER_ERROR" },
