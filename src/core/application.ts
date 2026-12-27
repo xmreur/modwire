@@ -698,6 +698,8 @@ export class App {
         } catch (err) {
           const res = await this.errorHandler(err, ctx);
           return finalizeErrorResponse(res, ctx, err);
+        } finally {
+          await ctx.getRequestContainer()?.destroy();
         }
       }
     }
@@ -750,6 +752,8 @@ export class App {
       } catch (err) {
         const res = await this.errorHandler(err, ctx);
         return finalizeErrorResponse(res, ctx, err);
+      } finally {
+        await ctx.getRequestContainer()?.destroy();
       }
     }
 
@@ -812,6 +816,8 @@ export class App {
     } catch (err) {
       const res = await this.errorHandler(err, ctx);
       return finalizeErrorResponse(res, ctx, err);
+    } finally {
+      await ctx.getRequestContainer()?.destroy();
     }
   }
 }

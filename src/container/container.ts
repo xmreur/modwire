@@ -71,6 +71,9 @@ function hasOnApplicationShutdown(value: unknown): value is OnApplicationShutdow
 export class RequestContainer {
   private readonly instances = new Map<Constructor, Map<InjectionToken, unknown>>();
   private readonly pending = new Map<Constructor, Map<InjectionToken, Promise<unknown>>>();
+  private readonly created: unknown[] = [];
+  private readonly createdSet = new Set<unknown>();
+  private destroyed = false;
 
   get(ownerModule: Constructor, token: InjectionToken): { found: boolean; value: unknown } {
     const modMap = this.instances.get(ownerModule);
@@ -87,6 +90,14 @@ export class RequestContainer {
       this.instances.set(ownerModule, modMap);
     }
     modMap.set(token, value);
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      !this.createdSet.has(value)
+    ) {
+      this.createdSet.add(value);
+      this.created.push(value);
+    }
   }
 
   getPending(ownerModule: Constructor, token: InjectionToken): Promise<unknown> | undefined {
@@ -108,6 +119,31 @@ export class RequestContainer {
 
   deletePending(ownerModule: Constructor, token: InjectionToken): void {
     this.pending.get(ownerModule)?.delete(token);
+  }
+
+  /**
+   * Runs `onModuleDestroy()` in reverse creation order for all request-scoped
+   * instances (providers, controllers, middleware) created during this request.
+   */
+  async destroy(): Promise<void> {
+    if (this.destroyed) return;
+    this.destroyed = true;
+
+    const toDestroy = this.created.slice().reverse();
+    this.created.length = 0;
+    this.createdSet.clear();
+    this.instances.clear();
+    this.pending.clear();
+
+    for (const instance of toDestroy) {
+      if (hasOnModuleDestroy(instance)) {
+        try {
+          await instance.onModuleDestroy();
+        } catch {
+          // Ensure remaining request-scoped instances still get cleaned up
+        }
+      }
+    }
   }
 }
 

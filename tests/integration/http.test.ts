@@ -407,6 +407,80 @@ describe("HTTP Execution Integration (app.fetch)", () => {
     expect(bodyA.id).not.toBe(bodyB.id);
   });
 
+  test("invokes onModuleDestroy() in reverse creation order for request-scoped providers and controllers on both success and error paths", async () => {
+    const events: string[] = [];
+
+    @Injectable({ scope: "request" })
+    class ReqResourceA {
+      onModuleDestroy() {
+        events.push("destroy:A");
+      }
+    }
+
+    @Injectable({ scope: "request" })
+    class ReqResourceB {
+      constructor(readonly a: ReqResourceA) {}
+      onModuleDestroy() {
+        events.push("destroy:B");
+      }
+    }
+
+    @Controller("/req-destroy")
+    class ReqDestroyController {
+      constructor(readonly b: ReqResourceB) {}
+
+      onModuleDestroy() {
+        events.push("destroy:Controller");
+      }
+
+      @Get("/ok")
+      ok() {
+        events.push("handler:ok");
+        return { ok: true };
+      }
+
+      @Get("/fail")
+      fail() {
+        events.push("handler:fail");
+        throw new Error("boom");
+      }
+    }
+
+    @Module({
+      providers: [ReqResourceA, ReqResourceB],
+      controllers: [ReqDestroyController],
+    })
+    class ReqDestroyModule {}
+
+    const app = new App({ module: ReqDestroyModule });
+    await app.init();
+
+    // Success path
+    const okRes = await app.fetch(new Request("http://localhost/req-destroy/ok"));
+    expect(okRes.status).toBe(200);
+    expect(events).toEqual([
+      "handler:ok",
+      "destroy:Controller",
+      "destroy:B",
+      "destroy:A",
+    ]);
+
+    // Error path still cleans up all request-scoped instances
+    events.length = 0;
+    const failRes = await app.fetch(
+      new Request("http://localhost/req-destroy/fail"),
+    );
+    expect(failRes.status).toBe(500);
+    expect(events).toEqual([
+      "handler:fail",
+      "destroy:Controller",
+      "destroy:B",
+      "destroy:A",
+    ]);
+
+    await app.close();
+  });
+
   test("handles AppError, masks unexpected errors by default, and supports custom errorHandler", async () => {
     @Controller("/errors")
     class ErrorsController {
