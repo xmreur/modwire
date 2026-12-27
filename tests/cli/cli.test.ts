@@ -467,4 +467,25 @@ export async function runFixture() {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("modwire --version, -v, and version print the CLI version from cli/package.json", async () => {
+    const cliPkg = JSON.parse(
+      await readFile(path.join(REPO_ROOT, "cli/package.json"), "utf8"),
+    ) as { version: string };
+
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    };
+    try {
+      expect(await runCli(["--version"])).toBe(0);
+      expect(await runCli(["-v"])).toBe(0);
+      expect(await runCli(["version"])).toBe(0);
+    } finally {
+      console.log = origLog;
+    }
+
+    expect(logs).toEqual([cliPkg.version, cliPkg.version, cliPkg.version]);
+  });
 });

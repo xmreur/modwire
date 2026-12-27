@@ -60,6 +60,8 @@ modwire run [--entry src/main.ts]              # Prepare metadata and execute th
 | `--skip-import` | Skip auto-wiring into the nearest `@Module()` |
 | `--dry-run` | Preview generated files and module updates without writing to disk |
 | `--force` | Overwrite existing files |
+| `-v`, `--version` | Print the installed `modwire-cli` version |
+| `-h`, `--help` | Show CLI help |
 
 For full documentation, see [docs/cli.md](https://github.com/xmreur/modwire/blob/main/docs/cli.md).
 
