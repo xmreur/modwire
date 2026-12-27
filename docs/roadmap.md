@@ -12,12 +12,12 @@
 - **Security, Config, Logging & Testing**: Hardened CORS (`credentials: true` explicit-origin check), security headers, socket-IP rate limiting (`trustProxy` + `Retry-After`/`X-RateLimit-*` on 429), `ConfigService`, `ConsoleLogger`, built-in dev logging, `Test.createTestingModule().overrideProvider()`, and `ModwirePlugin`.
 - **Database Module (`modwire/database` & `modwire/database/bun`)**: `DatabaseModule.forRoot()` / `forRootAsync()`, `@InjectDb()`, NeoORM first-class support, `PrismaAdapter`, `DrizzleAdapter`, `TypeOrmAdapter`, `BunSqlDriver`, `BunSqliteDriver` (WAL/foreignKeys/busyTimeout, concurrent transaction serialization, nested savepoints), `ping(timeoutMs)`, and startup `retry` backoff.
 - **Caching Module (`modwire/cache`)**: `CacheModule.forRoot()` / `forRootAsync()`, `@InjectCache()`, bounded O(1) LRU `MemoryCacheStore`, zero-dependency multi-client `RedisCacheStore` (Bun `RedisClient`, `ioredis`, `node-redis`, Upstash), stampede-safe `CacheService.wrap()`, `ping(timeoutMs)`, and `cacheMiddleware()`.
+- **Queues Module (`modwire/queues`)**: `QueueModule.forRoot()` / `forRootAsync()` / `register()`, `@InjectQueue()`, DI `QueueWorker` & inline workers, priority/delay/deduplication/retries/backoff/timeouts, `MemoryQueueDriver`, zero-dependency `RedisQueueDriver`, producer-only mode, and graceful shutdown draining.
 - **Runtime Adapters**: `modwire/adapters/bun`, `modwire/adapters/node`, and `modwire/adapters/deno`.
 
 ## Planned Modular Extensions
 
 These official optional modules are planned outside core so `modwire` remains lean and zero-dependency:
 
-- **Queues (`modwire/queues`)**: Background job queues & workers
 - **Events (`modwire/events`)**: Typed in-process & distributed event bus
 - **WebSockets (`modwire/ws`)**: First-class WebSocket gateways built on runtime adapters
