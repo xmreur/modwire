@@ -1,5 +1,7 @@
 # Modwire
 
+[![CI](https://github.com/xmreur/modwire/actions/workflows/ci.yml/badge.svg)](https://github.com/xmreur/modwire/actions/workflows/ci.yml)
+
 A modular, explicit, high-performance TypeScript backend framework built around a **portable Fetch API core** (`app.fetch(request): Promise<Response>`), **zero-dependency constructor dependency injection**, a **single unified middleware pipeline**, and **automatic OpenAPI 3.1 generation** powered by TypeScript 7.
 
 ## Why Modwire?

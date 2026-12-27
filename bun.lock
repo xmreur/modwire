@@ -13,15 +13,13 @@
     },
     "cli": {
       "name": "modwire-cli",
-      "version": "0.1.0",
+      "version": "0.1.11",
       "bin": {
-        "modwire": "./index.ts",
-        "mw": "./index.ts",
+        "modwire": "./dist/index.js",
+        "mw": "./dist/index.js",
       },
       "dependencies": {
-        "modwire": "workspace:*",
-      },
-      "peerDependencies": {
+        "modwire": "^0.1.0",
         "typescript": "^7",
       },
     },
@@ -75,7 +73,7 @@
 
     "bun-types": ["bun-types@1.5.0", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-HRxf3tNMrtEtkN0nxmBQYyMGxXufB67mFDxuDqxjvBsPsl7w1sdegPZbB7m8I57YhK+wMCNQt3yaKI4NFATr6w=="],
 
-    "modwire": ["modwire@root:", {}],
+    "modwire": ["modwire@0.1.4", "", { "peerDependencies": { "typescript": "^7" } }, "sha512-pt7HexoIgTd53XlzgoreaTD7nKqIRfRMyLmleHII2p8LZHFA0omR3EHHKD1mkNfrvFzAhiIOozgqIG4zioZuoA=="],
 
     "modwire-cli": ["modwire-cli@workspace:cli"],
 

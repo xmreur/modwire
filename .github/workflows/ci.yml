@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build, Typecheck, Lint & Test (Bun)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build packages
+        run: bun run build
+
+      - name: Typecheck (TypeScript 7)
+        run: bun run typecheck
+
+      - name: Lint (strict)
+        run: bun lint --no-script --max-warnings=0
+
+      - name: Run tests
+        run: bun test
+
+      - name: Verify package tarballs
+        run: |
+          bun pm pack --dry-run
+          (cd cli && bun pm pack --dry-run)
+
+  node-smoke:
+    name: Portability Smoke Test (Node.js ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun (build toolchain)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Install & build
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Verify CLI under Node.js
+        run: |
+          node cli/dist/index.js --version
+          node cli/dist/index.js --help
+          node cli/dist/index.js g middleware smoke --dry-run
+
+      - name: Verify compiled ESM entrypoints under Node.js
+        run: |
+          node --input-type=module -e '
+            import { App, ModwireFactory } from "./dist/index.js";
+            import { DatabaseModule } from "./dist/database/index.js";
+            import { CacheModule, CacheService } from "./dist/cache/index.js";
+            import { QueueModule, Queue } from "./dist/queues/index.js";
+            import { serve } from "./dist/adapters/node/index.js";
+            if (!App || !ModwireFactory || !DatabaseModule || !CacheModule || !CacheService || !QueueModule || !Queue || !serve) {
+              throw new Error("Missing expected ESM exports under Node.js");
+            }
+            console.log("Node.js ESM smoke test passed");
+          '
+
+  deno-smoke:
+    name: Portability Smoke Test (Deno 2)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun (build toolchain)
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Setup Deno 2
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install & build
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Verify compiled ESM entrypoints & CLI under Deno
+        run: |
+          deno run --allow-read cli/dist/index.js --version
+          deno eval '
+            import { App, ModwireFactory } from "./dist/index.js";
+            import { DatabaseModule } from "./dist/database/index.js";
+            import { CacheModule, CacheService } from "./dist/cache/index.js";
+            import { QueueModule, Queue } from "./dist/queues/index.js";
+            import { serve } from "./dist/adapters/deno/index.js";
+            if (!App || !ModwireFactory || !DatabaseModule || !CacheModule || !CacheService || !QueueModule || !Queue || !serve) {
+              throw new Error("Missing expected ESM exports under Deno");
+            }
+            console.log("Deno ESM smoke test passed");
+          '
