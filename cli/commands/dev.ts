@@ -112,12 +112,27 @@ export async function runDevCommand(
   });
 
   return new Promise<number>((resolve) => {
+    let shuttingDown = false;
     const shutdown = async () => {
-      watcher.close();
-      if (child) {
-        await child.terminate();
+      if (shuttingDown) return;
+      shuttingDown = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
       }
-      await analyzer.close();
+      watcher.close();
+      try {
+        if (child) {
+          await child.terminate();
+        }
+      } catch {
+        // Ignore child termination errors during shutdown
+      }
+      try {
+        await analyzer.close();
+      } catch {
+        // Ignore already-closed TS 7 IPC connection on SIGINT
+      }
       resolve(0);
     };
 

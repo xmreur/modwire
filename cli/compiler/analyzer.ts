@@ -220,15 +220,25 @@ export class ProjectAnalyzer {
   }
 
   async close(): Promise<void> {
-    if (this.snapshot) {
-      await this.snapshot.dispose();
-      this.snapshot = undefined;
-      this.snapshotProgramId = undefined;
+    const snapshot = this.snapshot;
+    this.snapshot = undefined;
+    this.snapshotProgramId = undefined;
+    if (snapshot) {
+      try {
+        await snapshot.dispose();
+      } catch {
+        // Ignore already-closed JSON-RPC connection (e.g. during SIGINT shutdown)
+      }
     }
-    if (this.api) {
-      await this.api.close();
-      this.api = undefined;
-      this.apiCwd = undefined;
+    const api = this.api;
+    this.api = undefined;
+    this.apiCwd = undefined;
+    if (api) {
+      try {
+        await api.close();
+      } catch {
+        // Ignore already-closed JSON-RPC connection (e.g. during SIGINT shutdown)
+      }
     }
   }
 
