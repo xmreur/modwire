@@ -162,6 +162,29 @@ describe("modwire-cli code generators", () => {
 
       // Generate a resource -> auto-wired into src/app.module.ts imports
       expect(await runCli(["g", "res", "orders", "--cwd", appDir])).toBe(0);
+      const ordersCtrlContent = await readFile(
+        path.join(appDir, "src/orders/orders.controller.ts"),
+        "utf8",
+      );
+      expect(ordersCtrlContent).toContain('@Controller("/orders")');
+
+      // Singular resource name keeps its exact prefix (no auto-pluralizing auth -> /auths)
+      expect(
+        await runCli([
+          "g",
+          "res",
+          "auth",
+          "--skip-import",
+          "--no-spec",
+          "--cwd",
+          appDir,
+        ]),
+      ).toBe(0);
+      const authCtrlContent = await readFile(
+        path.join(appDir, "src/auth/auth.controller.ts"),
+        "utf8",
+      );
+      expect(authCtrlContent).toContain('@Controller("/auth")');
       const appModContent = await readFile(
         path.join(appDir, "src/app.module.ts"),
         "utf8",

@@ -321,7 +321,7 @@ export function renderResourceFiles(
   includeSpec: boolean,
 ): GeneratedFile[] {
   const entity = names.singularPascal;
-  const routePath = names.pluralKebab;
+  const routePath = names.kebab;
 
   const typesFile: GeneratedFile = {
     path: path.join(names.dirPath, `${names.kebab}.types.ts`),
