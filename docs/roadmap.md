@@ -11,13 +11,13 @@
 - **Automatic OpenAPI 3.1 & Validation**: TypeScript 7 static analyzer with interprocedural error & auth `securitySchemes` inference, built-in Scalar `/docs`, Standard Schema v1 support, full JSON Schema 2020-12 validator, `autoCoerce`, and `autoValidate`.
 - **Security, Config, Logging & Testing**: Hardened CORS (`credentials: true` explicit-origin check), security headers, socket-IP rate limiting (`trustProxy` + `Retry-After`/`X-RateLimit-*` on 429), `ConfigService`, `ConsoleLogger`, built-in dev logging, `Test.createTestingModule().overrideProvider()`, and `ModwirePlugin`.
 - **Database Module (`modwire/database` & `modwire/database/bun`)**: `DatabaseModule.forRoot()` / `forRootAsync()`, `@InjectDb()`, NeoORM first-class support, `PrismaAdapter`, `DrizzleAdapter`, `TypeOrmAdapter`, `BunSqlDriver`, `BunSqliteDriver` (WAL/foreignKeys/busyTimeout, concurrent transaction serialization, nested savepoints), `ping(timeoutMs)`, and startup `retry` backoff.
+- **Caching Module (`modwire/cache`)**: `CacheModule.forRoot()` / `forRootAsync()`, `@InjectCache()`, bounded O(1) LRU `MemoryCacheStore`, zero-dependency multi-client `RedisCacheStore` (Bun `RedisClient`, `ioredis`, `node-redis`, Upstash), stampede-safe `CacheService.wrap()`, `ping(timeoutMs)`, and `cacheMiddleware()`.
 - **Runtime Adapters**: `modwire/adapters/bun`, `modwire/adapters/node`, and `modwire/adapters/deno`.
 
 ## Planned Modular Extensions
 
 These official optional modules are planned outside core so `modwire` remains lean and zero-dependency:
 
-- **Caching (`modwire/cache`)**: Pluggable cache module (in-memory LRU, Redis)
 - **Queues (`modwire/queues`)**: Background job queues & workers
 - **Events (`modwire/events`)**: Typed in-process & distributed event bus
 - **WebSockets (`modwire/ws`)**: First-class WebSocket gateways built on runtime adapters
