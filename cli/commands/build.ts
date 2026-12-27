@@ -7,6 +7,7 @@ import {
   hasErrorDiagnostics,
 } from "../compiler/diagnostics.ts";
 import {
+  detectProjectRuntime,
   detectRuntime,
   findLocalBin,
   spawnManagedProcess,
@@ -71,6 +72,16 @@ export async function runBuildCommand(
         console.error(log);
       }
       return 1;
+    }
+  } else if (detectProjectRuntime(options.cwd) === "bun") {
+    const proc = spawnManagedProcess(
+      "bun",
+      ["build", entry, "--outdir", outdir, "--target", "bun", "--sourcemap=external"],
+      { cwd: options.cwd },
+    );
+    const exitCode = await proc.exited;
+    if (exitCode !== 0) {
+      return exitCode;
     }
   } else {
     // Portable fallback for Node.js & Deno: compile TypeScript via `tsc`
