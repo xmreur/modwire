@@ -64,6 +64,7 @@ import type {
 } from "modwire";
 import { TypeToSchemaConverter } from "./type-converter.ts";
 import {
+  extractLiteralDefault,
   extractZodSchemaConstraints,
   mergeSchemaConstraints,
 } from "./zod-extractor.ts";
@@ -931,7 +932,7 @@ export class ProjectAnalyzer {
         if (extractedParam.kind === "body") {
           body = extractedParam.body;
         } else {
-          params.push(extractedParam.param);
+          params.push(...extractedParam.params);
         }
       }
 
@@ -1007,7 +1008,7 @@ export class ProjectAnalyzer {
     checker: Checker,
     converter: TypeToSchemaConverter,
   ): Promise<
-    | { kind: "param"; param: ExtractedParamMetadata }
+    | { kind: "params"; params: ExtractedParamMetadata[] }
     | { kind: "body"; body: ExtractedBodyMetadata }
     | null
   > {
@@ -1017,7 +1018,9 @@ export class ProjectAnalyzer {
       if (!info) continue;
 
       const paramName = isIdentifier(param.name) ? param.name.text : `arg${index}`;
-      const isOptional = await checker.isOptionalParameter(param);
+      const isOptional =
+        (await checker.isOptionalParameter(param)) ||
+        param.initializer !== undefined;
       const paramType = await checker.getTypeAtLocation(param);
 
       if (info.name === "Body") {
@@ -1056,13 +1059,16 @@ export class ProjectAnalyzer {
       const paramIn = inMap[info.name];
       if (!paramIn) continue;
 
-      const explicitKey = getStringLiteralValue(info.call.arguments[0]);
+      const arg0 = info.call.arguments[0];
+      const explicitKey = getStringLiteralValue(arg0);
+      const schemaArg =
+        explicitKey !== undefined ? info.call.arguments[1] : arg0;
       const name = explicitKey ?? paramName;
+
       let schema = await converter.convert(paramType, {
         file,
         locationLabel: `${locationPrefix}(@${info.name} ${name})`,
       });
-      const schemaArg = info.call.arguments[1];
       const zodExtracted = schemaArg
         ? await extractZodSchemaConstraints(schemaArg, checker)
         : null;
@@ -1074,18 +1080,59 @@ export class ProjectAnalyzer {
         );
       }
 
+      // Whole-object parameter decorator (e.g. `@Query(ListQueryDto)` or `@Query() q: { page?: number }`):
+      // expand each object property into its own OpenAPI parameter entry.
+      if (explicitKey === undefined) {
+        const refPrefix = "#/components/schemas/";
+        const resolved = schema.$ref?.startsWith(refPrefix)
+          ? converter.schemas[schema.$ref.slice(refPrefix.length)]
+          : schema;
+        if (
+          resolved &&
+          resolved.type === "object" &&
+          resolved.properties &&
+          Object.keys(resolved.properties).length > 0
+        ) {
+          const requiredSet = new Set(resolved.required ?? []);
+          const expanded: ExtractedParamMetadata[] = Object.entries(
+            resolved.properties,
+          ).map(([propName, propSchema]) => ({
+            index,
+            in: paramIn,
+            name: paramIn === "header" ? propName.toLowerCase() : propName,
+            required: paramIn === "path" ? true : requiredSet.has(propName),
+            schema: propSchema,
+            ...(propSchema.description
+              ? { description: propSchema.description }
+              : {}),
+          }));
+          return { kind: "params", params: expanded };
+        }
+      }
+
+      // Preserve TypeScript default parameter initializer (e.g. `@Query("page") page = 1`)
+      if (param.initializer && schema.default === undefined && !schema.$ref) {
+        const defaultVal = extractLiteralDefault(param.initializer);
+        if (defaultVal !== undefined) {
+          schema = { ...schema, default: defaultVal };
+        }
+      }
+
       return {
-        kind: "param",
-        param: {
-          index,
-          in: paramIn,
-          name,
-          required:
-            paramIn === "path"
-              ? true
-              : !isOptional && !(zodExtracted?.optional ?? false),
-          schema,
-        },
+        kind: "params",
+        params: [
+          {
+            index,
+            in: paramIn,
+            name: paramIn === "header" ? name.toLowerCase() : name,
+            required:
+              paramIn === "path"
+                ? true
+                : !isOptional && !(zodExtracted?.optional ?? false),
+            schema,
+            ...(schema.description ? { description: schema.description } : {}),
+          },
+        ],
       };
     }
 

@@ -142,24 +142,57 @@ async function extractHandlerArgs(
         param.kind === "headers" ||
         param.kind === "cookies"
       ) {
-        const metaParam = routeMeta.params.find((p) => p.index === param.index);
-        if (metaParam) {
-          if (options?.autoValidate && metaParam.required && value === undefined) {
-            throw new BadRequestError(
-              `Missing required ${label}`,
-              { parameter: metaParam.name, in: metaParam.in },
-              "MISSING_PARAMETER",
-            );
+        const metaParams = routeMeta.params.filter(
+          (p) => p.index === param.index,
+        );
+        if (!param.key && metaParams.length > 0 && value && typeof value === "object") {
+          const obj = value as Record<string, unknown>;
+          for (const metaParam of metaParams) {
+            const propLabel = `${param.kind} "${metaParam.name}"`;
+            let propVal = obj[metaParam.name];
+            if (options?.autoValidate && metaParam.required && propVal === undefined) {
+              throw new BadRequestError(
+                `Missing required ${propLabel}`,
+                { parameter: metaParam.name, in: metaParam.in },
+                "MISSING_PARAMETER",
+              );
+            }
+            if (options?.autoCoerce && propVal !== undefined) {
+              propVal = coerceParamValue(propVal, metaParam.schema, propLabel);
+              obj[metaParam.name] = propVal;
+            }
+            if (options?.autoValidate && propVal !== undefined) {
+              const validator = createJsonSchemaValidator(
+                metaParam.schema,
+                options.schemas,
+              );
+              obj[metaParam.name] = await validateWithSchema(
+                validator,
+                propVal,
+                propLabel,
+              );
+            }
           }
-          if (options?.autoCoerce && value !== undefined) {
-            value = coerceParamValue(value, metaParam.schema, label);
-          }
-          if (options?.autoValidate && value !== undefined) {
-            const validator = createJsonSchemaValidator(
-              metaParam.schema,
-              options.schemas,
-            );
-            value = await validateWithSchema(validator, value, label);
+        } else {
+          const metaParam = metaParams[0];
+          if (metaParam) {
+            if (options?.autoValidate && metaParam.required && value === undefined) {
+              throw new BadRequestError(
+                `Missing required ${label}`,
+                { parameter: metaParam.name, in: metaParam.in },
+                "MISSING_PARAMETER",
+              );
+            }
+            if (options?.autoCoerce && value !== undefined) {
+              value = coerceParamValue(value, metaParam.schema, label);
+            }
+            if (options?.autoValidate && value !== undefined) {
+              const validator = createJsonSchemaValidator(
+                metaParam.schema,
+                options.schemas,
+              );
+              value = await validateWithSchema(validator, value, label);
+            }
           }
         }
       }

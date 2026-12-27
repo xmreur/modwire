@@ -96,11 +96,12 @@ export class TasksController {
 
 Validation failures return `422 Unprocessable Entity` with code `"VALIDATION_ERROR"` and structured `{ source, issues: [{ message, path }] }` details.
 
-> **Automatic OpenAPI constraint extraction for Zod:** When you pass a Zod schema to `@Body(Schema)`, `@Query(name, Schema)`, or `@Param(name, Schema)`, Modwire's TypeScript 7 analyzer statically inspects the Zod definition (including imported constants and `.extend()` / `.merge()` / `.pick()` / `.omit()` / `.partial()` / `.required()` chains) and merges runtime constraints into the generated OpenAPI 3.1 schema:
+> **Automatic OpenAPI constraint extraction for Zod & `createJsonSchemaValidator`:** When you pass a Zod schema or Modwire's built-in `createJsonSchemaValidator({ ... })` to `@Body(Schema)`, `@Query(name, Schema)` / `@Query(Schema)`, `@Param(name, Schema)` / `@Param(Schema)`, `@Headers(name, Schema)`, or `@Cookies(name, Schema)`, Modwire's TypeScript 7 analyzer statically inspects the schema (including imported constants, nested `$ref` DTOs, and `.extend()` / `.merge()` / `.pick()` / `.omit()` / `.partial()` / `.required()` chains) and merges constraints into the generated OpenAPI 3.1 schema:
 > - Strings: `.min()`, `.max()`, `.length()`, `.nonempty()`, `.email()`, `.uuid()`, `.url()`, `.datetime()`, `.date()`, `.time()`, `.ipv4()`, `.ipv6()`, `.regex()`
 > - Numbers: `.int()`, `.min()`, `.max()`, `.gt()`, `.gte()`, `.lt()`, `.lte()`, `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`, `.multipleOf()`
 > - Arrays & Objects: `.min()`, `.max()`, `.length()`, `.nonempty()`, `.strict()`
 > - Metadata & Optionality: `.optional()`, `.nullable()`, `.nullish()`, `.default()`, `.describe()`
+> - Whole-object `@Query(Schema)` / `@Query() q: { ... }` parameters are expanded into individual `in: "query"` OpenAPI parameters, and TypeScript default parameter values (e.g. `@Query("limit") limit = 20`) emit `default` automatically.
 
 ### 2. Zero-Dependency JSON Schema 2020-12 Validator (`createJsonSchemaValidator`)
 

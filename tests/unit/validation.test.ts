@@ -3,8 +3,10 @@ import {
   App,
   Body,
   Controller,
+  Cookies,
   createJsonSchemaValidator,
   Get,
+  Headers,
   Module,
   Param,
   Post,
@@ -293,5 +295,67 @@ describe("Runtime Validation (Standard Schema v1 & JSON Schema)", () => {
     expect(messages.some((m) => m.includes('additional property "extraField"'))).toBe(
       true,
     );
+  });
+
+  test("supports whole-object @Query(schema) and schema validation on @Headers() and @Cookies()", async () => {
+    const querySchema = createJsonSchemaValidator<{ search: string }>({
+      type: "object",
+      required: ["search"],
+      properties: { search: { type: "string", minLength: 2 } },
+    });
+    const headerSchema = createJsonSchemaValidator<string>({
+      type: "string",
+      minLength: 4,
+    });
+    const cookieSchema = createJsonSchemaValidator<string>({
+      type: "string",
+      minLength: 3,
+    });
+
+    @Controller("/check")
+    class CheckController {
+      @Get("/")
+      check(
+        @Query(querySchema) query: { search: string },
+        @Headers("X-Api-Key", headerSchema) apiKey: string,
+        @Cookies("sid", cookieSchema) sid: string,
+      ) {
+        return { query, apiKey, sid };
+      }
+    }
+
+    @Module({ controllers: [CheckController] })
+    class CheckModule {}
+
+    const app = new App({ module: CheckModule, metadata: false });
+    await app.init();
+
+    const ok = await app.fetch(
+      new Request("http://localhost/check?search=notes", {
+        headers: { "X-Api-Key": "secret-key", cookie: "sid=abc123" },
+      }),
+    );
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({
+      query: { search: "notes" },
+      apiKey: "secret-key",
+      sid: "abc123",
+    });
+
+    const badHeader = await app.fetch(
+      new Request("http://localhost/check?search=notes", {
+        headers: { "X-Api-Key": "no", cookie: "sid=abc123" },
+      }),
+    );
+    expect(badHeader.status).toBe(422);
+
+    const badQuery = await app.fetch(
+      new Request("http://localhost/check?search=a", {
+        headers: { "X-Api-Key": "secret-key", cookie: "sid=abc123" },
+      }),
+    );
+    expect(badQuery.status).toBe(422);
+
+    await app.close();
   });
 });

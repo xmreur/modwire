@@ -228,12 +228,56 @@ function extractBooleanKeyMask(obj: ObjectLiteralExpression): Set<string> {
   return keys;
 }
 
+function extractLiteralJsonValue(expr: Expression): unknown {
+  const unwrapped = unwrapExpression(expr);
+  const primitive = getLiteralValue(unwrapped);
+  if (primitive !== undefined) return primitive;
+
+  if (isArrayLiteralExpression(unwrapped)) {
+    const arr: unknown[] = [];
+    for (const el of unwrapped.elements) {
+      const val = extractLiteralJsonValue(el as Expression);
+      if (val !== undefined) arr.push(val);
+    }
+    return arr;
+  }
+
+  if (isObjectLiteralExpression(unwrapped)) {
+    const obj: Record<string, unknown> = {};
+    for (const prop of unwrapped.properties) {
+      if (!isPropertyAssignment(prop)) continue;
+      const key = getPropertyKeyName(prop);
+      if (!key) continue;
+      const val = extractLiteralJsonValue(prop.initializer);
+      if (val !== undefined) obj[key] = val;
+    }
+    return obj;
+  }
+
+  return undefined;
+}
+
 async function extractFromCall(
   call: CallExpression,
   checker: Checker,
   visited: Set<string>,
 ): Promise<ExtractedZodSchema | null> {
   const callee = unwrapExpression(call.expression);
+
+  // Built-in `createJsonSchemaValidator({ ... })` support
+  if (
+    isIdentifier(callee) &&
+    callee.text === "createJsonSchemaValidator"
+  ) {
+    const schemaArg = call.arguments[0];
+    if (!schemaArg) return null;
+    const raw = extractLiteralJsonValue(schemaArg);
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return { schema: raw as JsonSchema, optional: false };
+    }
+    return null;
+  }
+
   if (!isPropertyAccessExpression(callee)) return null;
 
   const methodName = callee.name.text;
@@ -678,6 +722,10 @@ async function extractFromExpr(
   return null;
 }
 
+export function extractLiteralDefault(expr: Expression | undefined): unknown {
+  return getLiteralValue(expr);
+}
+
 /**
  * Statically extracts JSON Schema 2020-12 constraints (minLength, maxLength,
  * minimum, maximum, format, pattern, description, default, etc.) from a Zod
@@ -710,9 +758,30 @@ const CONSTRAINT_KEYS = [
   "default",
 ] as const;
 
-function applyConstraintsInPlace(target: JsonSchema, overlay: JsonSchema): void {
-  // Upgrade number -> integer when Zod specifies .int()
-  if (overlay.type === "integer" || (Array.isArray(overlay.type) && overlay.type.includes("integer"))) {
+function applyConstraintsInPlace(
+  target: JsonSchema,
+  overlay: JsonSchema,
+  componentSchemas: Record<string, JsonSchema>,
+  visitedRefs: Set<string>,
+): void {
+  const refPrefix = "#/components/schemas/";
+  if (target.$ref?.startsWith(refPrefix)) {
+    const refName = target.$ref.slice(refPrefix.length);
+    if (!visitedRefs.has(refName)) {
+      visitedRefs.add(refName);
+      const component = componentSchemas[refName];
+      if (component) {
+        applyConstraintsInPlace(component, overlay, componentSchemas, visitedRefs);
+      }
+    }
+    return;
+  }
+
+  // Upgrade number -> integer when Zod or JSON Schema specifies integer
+  if (
+    overlay.type === "integer" ||
+    (Array.isArray(overlay.type) && overlay.type.includes("integer"))
+  ) {
     if (target.type === "number") {
       target.type = "integer";
     } else if (Array.isArray(target.type)) {
@@ -720,17 +789,24 @@ function applyConstraintsInPlace(target: JsonSchema, overlay: JsonSchema): void 
     }
   }
 
-  if (overlay.additionalProperties !== undefined && target.additionalProperties === undefined) {
+  if (
+    overlay.additionalProperties !== undefined &&
+    target.additionalProperties === undefined
+  ) {
     target.additionalProperties = overlay.additionalProperties;
   }
 
   // If target is a nullable union (anyOf/oneOf containing { type: "null" }), apply scalar constraints
   // onto the non-null branch so constraints stay valid in OpenAPI 3.1.
   const branches = target.anyOf ?? target.oneOf;
-  if (branches && branches.length === 2 && branches.some((b) => b.type === "null")) {
+  if (
+    branches &&
+    branches.length === 2 &&
+    branches.some((b) => b.type === "null")
+  ) {
     const nonNull = branches.find((b) => b.type !== "null");
     if (nonNull) {
-      applyConstraintsInPlace(nonNull, overlay);
+      applyConstraintsInPlace(nonNull, overlay, componentSchemas, visitedRefs);
       if (overlay.description !== undefined && target.description === undefined) {
         target.description = overlay.description;
       }
@@ -751,20 +827,29 @@ function applyConstraintsInPlace(target: JsonSchema, overlay: JsonSchema): void 
     for (const [propName, overlayProp] of Object.entries(overlay.properties)) {
       const targetProp = target.properties[propName];
       if (targetProp) {
-        applyConstraintsInPlace(targetProp, overlayProp);
+        applyConstraintsInPlace(
+          targetProp,
+          overlayProp,
+          componentSchemas,
+          visitedRefs,
+        );
       }
     }
   }
 
   if (target.items && overlay.items) {
-    applyConstraintsInPlace(target.items, overlay.items);
+    applyConstraintsInPlace(
+      target.items,
+      overlay.items,
+      componentSchemas,
+      visitedRefs,
+    );
   }
 }
 
 /**
- * Merges extracted Zod constraints into a TypeScript-derived `JsonSchema`.
- * If `target` is a `$ref` to a component schema, merges the constraints directly
- * into `componentSchemas[name]` so every reference inherits them.
+ * Merges extracted Zod or `createJsonSchemaValidator` constraints into a
+ * TypeScript-derived `JsonSchema`, following both top-level and nested `$ref`s.
  */
 export function mergeSchemaConstraints(
   target: JsonSchema,
@@ -775,16 +860,6 @@ export function mergeSchemaConstraints(
     return overlay;
   }
 
-  const refPrefix = "#/components/schemas/";
-  if (target.$ref?.startsWith(refPrefix)) {
-    const refName = target.$ref.slice(refPrefix.length);
-    const component = componentSchemas[refName];
-    if (component) {
-      applyConstraintsInPlace(component, overlay);
-    }
-    return target;
-  }
-
-  applyConstraintsInPlace(target, overlay);
+  applyConstraintsInPlace(target, overlay, componentSchemas, new Set());
   return target;
 }
