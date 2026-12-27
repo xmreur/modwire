@@ -310,8 +310,8 @@ export class ${names.pascal}Middleware implements ModwireMiddleware {
     content: `import type { Middleware } from "modwire";
 
 export const ${names.camel}Middleware: Middleware = async (ctx, next) => {
-  const response = await next();
-  return response;
+  // Run logic before the route handler (e.g. auth, ctx.set(...))
+  return next();
 };
 `,
   };
