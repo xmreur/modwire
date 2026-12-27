@@ -96,6 +96,12 @@ export class TasksController {
 
 Validation failures return `422 Unprocessable Entity` with code `"VALIDATION_ERROR"` and structured `{ source, issues: [{ message, path }] }` details.
 
+> **Automatic OpenAPI constraint extraction for Zod:** When you pass a Zod schema to `@Body(Schema)`, `@Query(name, Schema)`, or `@Param(name, Schema)`, Modwire's TypeScript 7 analyzer statically inspects the Zod definition (including imported constants and `.extend()` / `.merge()` / `.pick()` / `.omit()` / `.partial()` / `.required()` chains) and merges runtime constraints into the generated OpenAPI 3.1 schema:
+> - Strings: `.min()`, `.max()`, `.length()`, `.nonempty()`, `.email()`, `.uuid()`, `.url()`, `.datetime()`, `.date()`, `.time()`, `.ipv4()`, `.ipv6()`, `.regex()`
+> - Numbers: `.int()`, `.min()`, `.max()`, `.gt()`, `.gte()`, `.lt()`, `.lte()`, `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()`, `.multipleOf()`
+> - Arrays & Objects: `.min()`, `.max()`, `.length()`, `.nonempty()`, `.strict()`
+> - Metadata & Optionality: `.optional()`, `.nullable()`, `.nullish()`, `.default()`, `.describe()`
+
 ### 2. Zero-Dependency JSON Schema 2020-12 Validator (`createJsonSchemaValidator`)
 
 Validate without installing Zod/Valibot using Modwire's built-in Standard Schema v1 wrapper:
