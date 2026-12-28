@@ -249,9 +249,10 @@ export class NotesModule {}
       expect(patchOp?.requestBody?.required).toBe(true);
 
       const bodySchemaRef = patchOp?.requestBody?.content["application/json"]?.schema;
-      const bodySchema = bodySchemaRef?.$ref
-        ? doc.components.schemas[bodySchemaRef.$ref.replace("#/components/schemas/", "")]
-        : bodySchemaRef;
+      expect(bodySchemaRef).toEqual({
+        $ref: "#/components/schemas/UpdateNoteContentDto",
+      });
+      const bodySchema = doc.components.schemas.UpdateNoteContentDto;
 
       expect(bodySchema).toEqual({
         type: "object",
@@ -482,11 +483,12 @@ export class PostsModule {}
         required: ["name", "email"],
       });
 
-      // 3. Built-in createJsonSchemaValidator constraints extracted into OpenAPI
+      // 3. Built-in createJsonSchemaValidator constraints extracted & hoisted as $ref into OpenAPI
       const verifyOp = doc.paths["/posts/verify"]?.post;
       expect(
         verifyOp?.requestBody?.content["application/json"]?.schema,
-      ).toEqual({
+      ).toEqual({ $ref: "#/components/schemas/JsonValidatedBody" });
+      expect(doc.components.schemas.JsonValidatedBody).toEqual({
         type: "object",
         additionalProperties: false,
         required: ["code"],

@@ -102,6 +102,7 @@ Validation failures return `422 Unprocessable Entity` with code `"VALIDATION_ERR
 > - Arrays & Objects: `.min()`, `.max()`, `.length()`, `.nonempty()`, `.strict()`
 > - Metadata & Optionality: `.optional()`, `.nullable()`, `.nullish()`, `.default()`, `.describe()`
 > - Whole-object `@Query(Schema)` / `@Query() q: { ... }` parameters are expanded into individual `in: "query"` OpenAPI parameters, and TypeScript default parameter values (e.g. `@Query("limit") limit = 20`) emit `default` automatically.
+> - **Reusable `$ref` schemas (`components.schemas`)**: Passing a named schema constant to `@Body(UpdateNoteContentDto)` (including `type UpdateNoteContentDto = z.infer<typeof UpdateNoteContentDto>`) automatically hoists the DTO into `components.schemas.UpdateNoteContentDto` and emits `{ "$ref": "#/components/schemas/UpdateNoteContentDto" }` (preferring the parameter's named TypeScript type if present, otherwise the schema constant's name). Named `interface` DTOs are also automatically registered as `$ref`s.
 
 ### 2. Zero-Dependency JSON Schema 2020-12 Validator (`createJsonSchemaValidator`)
 
