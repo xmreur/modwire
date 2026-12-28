@@ -49,6 +49,7 @@ import {
   isPropertyDeclaration,
   isStringLiteral,
   isThrowStatement,
+  isTypeReferenceNode,
   isVariableDeclaration,
 } from "typescript/ast/is";
 import type {
@@ -1094,6 +1095,43 @@ export class ProjectAnalyzer {
             converter.schemas,
           );
         }
+
+        // Hoist named `@Body(SchemaIdent)` object DTOs (e.g. `type Foo = z.infer<typeof Foo>`)
+        // into `components.schemas` as a `$ref` when TypeScript expanded the alias to an inline object.
+        if (
+          !schema.$ref &&
+          schema.type === "object" &&
+          schema.properties &&
+          schemaArg &&
+          isIdentifier(schemaArg)
+        ) {
+          let preferredName = schemaArg.text;
+          if (
+            param.type &&
+            isTypeReferenceNode(param.type) &&
+            isIdentifier(param.type.typeName) &&
+            !param.type.typeArguments?.length
+          ) {
+            preferredName = param.type.typeName.text;
+          }
+          const serialized = JSON.stringify(schema);
+          let refName = preferredName;
+          const existing = converter.schemas[refName];
+          if (existing && JSON.stringify(existing) !== serialized) {
+            let suffix = 2;
+            while (
+              converter.schemas[`${preferredName}_${suffix}`] &&
+              JSON.stringify(converter.schemas[`${preferredName}_${suffix}`]) !==
+                serialized
+            ) {
+              suffix++;
+            }
+            refName = `${preferredName}_${suffix}`;
+          }
+          converter.schemas[refName] = schema;
+          schema = { $ref: `#/components/schemas/${refName}` };
+        }
+
         return {
           kind: "body",
           body: {
