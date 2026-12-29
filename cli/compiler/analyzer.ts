@@ -16,6 +16,7 @@ import {
   type Snapshot,
   type SyntheticProjectId,
   type Type,
+  type TypeReference,
 } from "typescript/async";
 import {
   SyntaxKind,
@@ -737,60 +738,300 @@ export class ProjectAnalyzer {
       }
     };
 
-    const formatTypeForDts = async (type: Type): Promise<string> => {
-      // Widen top-level string/number/boolean literal types (e.g. ctx.set("tenantId", "acme") -> string)
-      if ((type.flags & TypeFlags.StringLiteral) !== 0) return "string";
-      if ((type.flags & TypeFlags.NumberLiteral) !== 0) return "number";
-      if ((type.flags & TypeFlags.BooleanLiteral) !== 0) return "boolean";
+    const VALID_PROP_IDENT = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
-      // Handle unions recursively so exported user types inside unions stay qualified
-      if ((type.flags & TypeFlags.Union) !== 0 && "types" in type) {
-        const unionTypes = (type as { types?: readonly Type[] }).types;
-        if (Array.isArray(unionTypes) && unionTypes.length > 0) {
-          const parts = new Set<string>();
-          for (const member of unionTypes) {
-            parts.add(await formatTypeForDts(member));
+    const isAmbientOrBuiltinSymbol = (
+      sym: Awaited<ReturnType<Type["getSymbol"]>>,
+    ): boolean => {
+      const decl = sym?.valueDeclaration ?? sym?.declarations?.[0];
+      const declPath = decl?.path
+        ? String(decl.path).replaceAll("\\", "/")
+        : undefined;
+      if (!declPath) return true;
+      return (
+        declPath.includes("node_modules/typescript/lib/") ||
+        /\/lib\.[^/]+\.d\.ts$/.test(declPath)
+      );
+    };
+
+    const resolveExportedImport = async (
+      sym: Awaited<ReturnType<Type["getSymbol"]>>,
+    ): Promise<string | undefined> => {
+      if (
+        !sym ||
+        !sym.name ||
+        sym.name === "__type" ||
+        sym.name === "__object"
+      ) {
+        return undefined;
+      }
+      const decl = sym.valueDeclaration ?? sym.declarations?.[0];
+      const declPath = decl?.path ? String(decl.path) : undefined;
+      if (
+        !decl ||
+        !declPath ||
+        declPath.includes("node_modules") ||
+        /\/lib\.[^/]+\.d\.ts$/.test(declPath.replaceAll("\\", "/"))
+      ) {
+        return undefined;
+      }
+
+      const resolvedDecl = await decl.resolve();
+      let isExported = false;
+      if (
+        resolvedDecl &&
+        "modifiers" in resolvedDecl &&
+        resolvedDecl.modifiers
+      ) {
+        for (const m of resolvedDecl.modifiers as Iterable<{
+          kind: SyntaxKind;
+        }>) {
+          if (m.kind === SyntaxKind.ExportKeyword) {
+            isExported = true;
+            break;
           }
-          return [...parts].join(" | ");
+        }
+      }
+      if (!isExported) return undefined;
+
+      let rel = path.relative(metadataDir, declPath).replaceAll("\\", "/");
+      if (!rel.startsWith(".")) {
+        rel = `./${rel}`;
+      }
+      if (rel.endsWith(".d.ts")) {
+        rel = rel.slice(0, -".d.ts".length);
+      }
+      return `import("${rel}").${sym.name}`;
+    };
+
+    const formatTypeForDts = async (
+      type: Type,
+      depth = 0,
+      seen: Set<number> = new Set(),
+    ): Promise<string> => {
+      if (depth > 8 || seen.has(type.id)) {
+        const raw = await checker.typeToString(type);
+        return raw && raw.trim().length > 0 ? raw : "unknown";
+      }
+
+      // Widen top-level string/number/boolean literal types (e.g. ctx.set("tenantId", "acme") -> string)
+      if (depth === 0) {
+        if ((type.flags & TypeFlags.StringLiteral) !== 0) return "string";
+        if ((type.flags & TypeFlags.NumberLiteral) !== 0) return "number";
+        if ((type.flags & TypeFlags.BooleanLiteral) !== 0) return "boolean";
+      }
+
+      // 1. Named type alias (e.g. `export type SessionRelations<T> = ...`)
+      const aliasSym = await type.getAliasSymbol();
+      if (aliasSym) {
+        const aliasArgs = await type.getAliasTypeArguments();
+        const qualifiedAlias = await resolveExportedImport(aliasSym);
+        if (qualifiedAlias) {
+          if (aliasArgs.length > 0) {
+            seen.add(type.id);
+            try {
+              const formattedArgs = await Promise.all(
+                aliasArgs.map((arg) => formatTypeForDts(arg, depth + 1, seen)),
+              );
+              return `${qualifiedAlias}<${formattedArgs.join(", ")}>`;
+            } finally {
+              seen.delete(type.id);
+            }
+          }
+          return qualifiedAlias;
+        }
+        // Built-in generic alias (e.g. Partial<AuthUser>, Omit<AuthUser, "id">, Record<string, AuthUser>)
+        if (
+          aliasArgs.length > 0 &&
+          aliasSym.name &&
+          isAmbientOrBuiltinSymbol(aliasSym)
+        ) {
+          seen.add(type.id);
+          try {
+            const formattedArgs = await Promise.all(
+              aliasArgs.map((arg) => formatTypeForDts(arg, depth + 1, seen)),
+            );
+            return `${aliasSym.name}<${formattedArgs.join(", ")}>`;
+          } finally {
+            seen.delete(type.id);
+          }
         }
       }
 
-      // If this is a named exported type/interface/class from a user source file,
-      // emit `import("../src/...").TypeName` so `.modwire/context.d.ts` is self-contained.
-      const sym = (await type.getAliasSymbol?.()) ?? (await type.getSymbol());
-      const decl = sym?.valueDeclaration ?? sym?.declarations?.[0];
-      const declPath = decl?.path ? String(decl.path) : undefined;
-      if (
-        sym &&
-        sym.name &&
-        sym.name !== "__type" &&
-        sym.name !== "__object" &&
-        decl &&
-        declPath &&
-        !declPath.includes("node_modules") &&
-        !declPath.endsWith(".d.ts")
-      ) {
-        const resolvedDecl = await decl.resolve();
-        let isExported = false;
-        if (resolvedDecl && "modifiers" in resolvedDecl && resolvedDecl.modifiers) {
-          for (const m of resolvedDecl.modifiers as Iterable<{
-            kind: SyntaxKind;
-          }>) {
-            if (m.kind === SyntaxKind.ExportKeyword) {
-              isExported = true;
-              break;
+      // 2. Boolean (TS represents `boolean` as a union of `true | false`)
+      if ((type.flags & TypeFlags.Boolean) !== 0) {
+        return "boolean";
+      }
+
+      // 3. Union types
+      if (type.isUnionType()) {
+        const unionTypes = await type.getTypes();
+        if (unionTypes.length > 0) {
+          const boolLiterals = unionTypes.filter((m) =>
+            m.isBooleanLiteralType(),
+          );
+          const collapseBoolean = boolLiterals.length === 2;
+          seen.add(type.id);
+          try {
+            const parts = new Set<string>();
+            if (collapseBoolean) {
+              parts.add("boolean");
+            }
+            for (const member of unionTypes) {
+              if (collapseBoolean && member.isBooleanLiteralType()) {
+                continue;
+              }
+              const formatted = await formatTypeForDts(member, depth + 1, seen);
+              parts.add(
+                member.isIntersectionType() ? `(${formatted})` : formatted,
+              );
+            }
+            return [...parts].join(" | ");
+          } finally {
+            seen.delete(type.id);
+          }
+        }
+      }
+
+      // 4. Intersection types (e.g. `SessionVisible & SessionRelations<{ readonly user: true }>`)
+      if (type.isIntersectionType()) {
+        const intersectionTypes = await type.getTypes();
+        if (intersectionTypes.length > 0) {
+          seen.add(type.id);
+          try {
+            const parts = new Set<string>();
+            for (const member of intersectionTypes) {
+              const formatted = await formatTypeForDts(member, depth + 1, seen);
+              parts.add(member.isUnionType() ? `(${formatted})` : formatted);
+            }
+            return [...parts].join(" & ");
+          } finally {
+            seen.delete(type.id);
+          }
+        }
+      }
+
+      // 5. Tuples and arrays
+      if (await checker.isTupleType(type)) {
+        const typeArgs = await checker.getTypeArguments(type as TypeReference);
+        seen.add(type.id);
+        try {
+          const formattedArgs = await Promise.all(
+            typeArgs.map((arg) => formatTypeForDts(arg, depth + 1, seen)),
+          );
+          return `[${formattedArgs.join(", ")}]`;
+        } finally {
+          seen.delete(type.id);
+        }
+      }
+
+      if (await checker.isArrayType(type)) {
+        const typeArgs = await checker.getTypeArguments(type as TypeReference);
+        const sym = await type.getSymbol();
+        const arrayName =
+          sym?.name === "ReadonlyArray" ? "ReadonlyArray" : "Array";
+        if (typeArgs[0]) {
+          seen.add(type.id);
+          try {
+            const elem = await formatTypeForDts(typeArgs[0], depth + 1, seen);
+            return `${arrayName}<${elem}>`;
+          } finally {
+            seen.delete(type.id);
+          }
+        }
+      }
+
+      // 6. Named exported interface/class (including generic instantiations like `Box<User>`)
+      const sym = await type.getSymbol();
+      const qualifiedSym = await resolveExportedImport(sym);
+      if (qualifiedSym) {
+        if (type.isTypeReference()) {
+          const typeArgs = await checker.getTypeArguments(type);
+          if (typeArgs.length > 0) {
+            seen.add(type.id);
+            try {
+              const formattedArgs = await Promise.all(
+                typeArgs.map((arg) => formatTypeForDts(arg, depth + 1, seen)),
+              );
+              return `${qualifiedSym}<${formattedArgs.join(", ")}>`;
+            } finally {
+              seen.delete(type.id);
             }
           }
         }
+        return qualifiedSym;
+      }
 
-        if (isExported) {
-          let rel = path
-            .relative(metadataDir, declPath)
-            .replaceAll("\\", "/");
-          if (!rel.startsWith(".")) {
-            rel = `./${rel}`;
+      // 7. Built-in generic interface/class (e.g. Map<string, AuthUser>, Set<AuthUser>, Promise<AuthUser>)
+      if (
+        sym?.name &&
+        sym.name !== "__type" &&
+        sym.name !== "__object" &&
+        isAmbientOrBuiltinSymbol(sym) &&
+        type.isTypeReference()
+      ) {
+        const typeArgs = await checker.getTypeArguments(type);
+        if (typeArgs.length > 0) {
+          seen.add(type.id);
+          try {
+            const formattedArgs = await Promise.all(
+              typeArgs.map((arg) => formatTypeForDts(arg, depth + 1, seen)),
+            );
+            return `${sym.name}<${formattedArgs.join(", ")}>`;
+          } finally {
+            seen.delete(type.id);
           }
-          return `import("${rel}").${sym.name}`;
+        }
+      }
+
+      // 8. Anonymous object literal types (e.g. `{ readonly user: true; }` or `{ user: AuthUser }`)
+      if (
+        type.isObjectType() &&
+        (!sym || sym.name === "__type" || sym.name === "__object")
+      ) {
+        const props = await type.getProperties();
+        if (props.length > 0) {
+          seen.add(type.id);
+          try {
+            const members: string[] = [];
+            for (const prop of props) {
+              const propType = await checker.getTypeOfSymbol(prop);
+              const optional = (prop.flags & SymbolFlags.Optional) !== 0;
+              let isReadonly = false;
+              const propDecl = prop.valueDeclaration ?? prop.declarations?.[0];
+              if (propDecl) {
+                const resolvedPropDecl = await propDecl.resolve();
+                if (
+                  resolvedPropDecl &&
+                  "modifiers" in resolvedPropDecl &&
+                  resolvedPropDecl.modifiers
+                ) {
+                  for (const m of resolvedPropDecl.modifiers as Iterable<{
+                    kind: SyntaxKind;
+                  }>) {
+                    if (m.kind === SyntaxKind.ReadonlyKeyword) {
+                      isReadonly = true;
+                      break;
+                    }
+                  }
+                }
+              }
+              const formattedProp = await formatTypeForDts(
+                propType,
+                depth + 1,
+                seen,
+              );
+              const propKey = VALID_PROP_IDENT.test(prop.name)
+                ? prop.name
+                : JSON.stringify(prop.name);
+              members.push(
+                `${isReadonly ? "readonly " : ""}${propKey}${optional ? "?" : ""}: ${formattedProp};`,
+              );
+            }
+            return `{ ${members.join(" ")} }`;
+          } finally {
+            seen.delete(type.id);
+          }
         }
       }
 
