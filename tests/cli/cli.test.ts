@@ -399,6 +399,179 @@ class AppModule {}
     }
   });
 
+  test("qualifies intersection, union, and generic types in .modwire/context.d.ts so ctx.get() is never any", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-ctx-complex-"));
+    try {
+      const typesFile = path.join(tmpDir, "query-types.ts");
+      const entryFile = path.join(tmpDir, "main.ts");
+      const distImport = path.join(REPO_ROOT, "dist/index.js");
+
+      await writeFile(
+        typesFile,
+        `export interface UserVisible {
+  id: string;
+  email: string;
+}
+
+export interface SessionVisible {
+  id: string;
+  tokenHash: string;
+}
+
+export type SessionRelations<With extends { readonly user?: true }> = {
+  [K in keyof With]: K extends "user" ? UserVisible : never;
+};
+`,
+        "utf8",
+      );
+
+      await writeFile(
+        path.join(tmpDir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            target: "ESNext",
+            module: "Preserve",
+            moduleResolution: "bundler",
+            experimentalDecorators: true,
+            emitDecoratorMetadata: true,
+            strict: true,
+            noEmit: true,
+            skipLibCheck: true,
+          },
+          include: ["./**/*.ts", "./.modwire/**/*.d.ts"],
+        }),
+        "utf8",
+      );
+
+      await writeFile(
+        entryFile,
+        `import {
+  Controller,
+  Post,
+  Module,
+  UseMiddleware,
+  type Middleware,
+} from "${distImport}";
+import type { SessionRelations, SessionVisible, UserVisible } from "./query-types.ts";
+
+declare function loadSession(): Promise<
+  (SessionVisible & SessionRelations<{ readonly user: true }>) | null
+>;
+declare function loadMaybeUser(): UserVisible | null;
+
+const authMw: Middleware = async (ctx, next) => {
+  const session = await loadSession();
+  if (!session) throw new Error("unauthorized");
+  ctx.set("session", session);
+  const maybeUser = loadMaybeUser();
+  ctx.set("maybeUser", maybeUser);
+  const roles: Array<UserVisible> = [session.user];
+  ctx.set("users", roles);
+  return next();
+};
+
+@Controller("/auth")
+@UseMiddleware(authMw)
+class AuthController {
+  @Post("/verify")
+  verify(): { ok: boolean } {
+    return { ok: true };
+  }
+}
+
+@Module({ controllers: [AuthController] })
+class AppModule {}
+`,
+        "utf8",
+      );
+
+      const firstCheck = await runCli([
+        "check",
+        "--cwd",
+        tmpDir,
+        "--entry",
+        entryFile,
+      ]);
+      expect(firstCheck).toBe(0);
+
+      const dtsPath = path.join(tmpDir, ".modwire/context.d.ts");
+      expect(existsSync(dtsPath)).toBe(true);
+      const dts = await readFile(dtsPath, "utf8");
+      expect(dts).toContain(
+        'session: import("../query-types.ts").SessionVisible & import("../query-types.ts").SessionRelations<{ readonly user: true; }>;',
+      );
+      expect(dts).toContain(
+        'maybeUser: null | import("../query-types.ts").UserVisible;',
+      );
+      expect(dts).toContain(
+        'users: Array<import("../query-types.ts").UserVisible>;',
+      );
+
+      // Now verify that ctx.get("session") resolves to the real intersection type (NOT `any`)
+      await writeFile(
+        entryFile,
+        `import {
+  Controller,
+  Ctx,
+  Post,
+  Module,
+  UseMiddleware,
+  type Middleware,
+  type RequestContext,
+} from "${distImport}";
+import type { SessionRelations, SessionVisible, UserVisible } from "./query-types.ts";
+
+declare function loadSession(): Promise<
+  (SessionVisible & SessionRelations<{ readonly user: true }>) | null
+>;
+declare function loadMaybeUser(): UserVisible | null;
+
+const authMw: Middleware = async (ctx, next) => {
+  const session = await loadSession();
+  if (!session) throw new Error("unauthorized");
+  ctx.set("session", session);
+  const maybeUser = loadMaybeUser();
+  ctx.set("maybeUser", maybeUser);
+  const roles: Array<UserVisible> = [session.user];
+  ctx.set("users", roles);
+  return next();
+};
+
+type AssertNotAny<T> = 0 extends 1 & T ? never : true;
+
+@Controller("/auth")
+@UseMiddleware(authMw)
+class AuthController {
+  @Post("/verify")
+  verify(@Ctx() ctx: RequestContext): { email: string; tokenHash: string } {
+    const session = ctx.get("session");
+    const _sessionNotAny: AssertNotAny<typeof session> = true;
+    const _userNotAny: AssertNotAny<typeof session.user> = true;
+    void _sessionNotAny;
+    void _userNotAny;
+    return { email: session.user.email, tokenHash: session.tokenHash };
+  }
+}
+
+@Module({ controllers: [AuthController] })
+class AppModule {}
+`,
+        "utf8",
+      );
+
+      const secondCheck = await runCli([
+        "check",
+        "--cwd",
+        tmpDir,
+        "--entry",
+        entryFile,
+      ]);
+      expect(secondCheck).toBe(0);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("modwire openapi defaults to src/main.ts and does not mix unrelated modules or prefixes from other files", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-root-iso-"));
     try {
