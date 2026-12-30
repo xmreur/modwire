@@ -3,6 +3,7 @@ export { App } from "./core/application.ts";
 export {
   PROTECTED_CONTEXT_KEYS,
   RequestContext,
+  type MatchedRouteInfo,
   type ProtectedContextKey,
   type RequestContextExtensions,
 } from "./core/context.ts";
@@ -38,7 +39,9 @@ export {
   Post,
   Put,
   Query,
+  RateLimit,
   Req,
+  SkipRateLimit,
 } from "./controllers/decorators.ts";
 
 // Dependency Injection
@@ -112,11 +115,23 @@ export {
   type LogLevel,
 } from "./logging/logger.ts";
 export {
+  CacheRateLimitStore,
   corsMiddleware,
+  MemoryRateLimitStore,
   rateLimitMiddleware,
   securityHeadersMiddleware,
+  type CacheRateLimitStoreOptions,
   type CorsOptions,
+  type MemoryRateLimitStoreOptions,
+  type RateLimitAlgorithm,
+  type RateLimitCacheLike,
+  type RateLimitHeadersMode,
+  type RateLimitHit,
   type RateLimitOptions,
+  type RateLimitOverrideOptions,
+  type RateLimitRouteConfig,
+  type RateLimitStore,
+  type RateLimitStoreOption,
   type SecurityHeadersOptions,
 } from "./security/security.ts";
 

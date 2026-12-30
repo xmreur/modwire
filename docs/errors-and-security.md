@@ -104,26 +104,70 @@ app.enableSecurityHeaders({
 
 Always sets `X-Content-Type-Options: nosniff` and `Cross-Origin-Opener-Policy: same-origin`.
 
-### Rate Limiting (`rateLimitMiddleware`)
+### Rate Limiting (`app.enableRateLimit` / `rateLimitMiddleware`)
 
-In-memory sliding-window rate limiter with bounded bucket eviction (zero background timers):
+Pluggable rate limiter supporting **in-memory** (`MemoryRateLimitStore`, default) and **distributed Redis** (`RedisCacheStore` / `CacheService`), **fixed-window** or **sliding-window** counting, and per-controller / per-route overrides via `@RateLimit(...)` and `@SkipRateLimit()`:
 
 ```ts
-import { rateLimitMiddleware } from "modwire";
+import { RedisClient } from "bun";
+import { RedisCacheStore } from "modwire/cache";
 
-app.use(
-  rateLimitMiddleware({
-    max: 100,
+// In-memory (default)
+app.enableRateLimit({
+  max: 100,
+  windowMs: 60_000,
+  algorithm: "sliding-window", // "fixed-window" (default) | "sliding-window"
+  maxBuckets: 10_000,          // hard memory cap (default: 10,000)
+  trustProxy: false,           // default: false — ignores spoofable X-Forwarded-For!
+  // keyGenerator: (req, ctx) => ctx.user?.id ?? ctx.ip ?? "global",
+  // skip: (req, ctx) => req.headers.get("x-internal") === "1",
+  // headers: "legacy",        // "legacy" (default) | "draft-7" | "both" | false
+});
+
+// Distributed Redis (works with Bun.RedisClient, ioredis, node-redis, or @upstash/redis)
+app.enableRateLimit({
+  max: 100,
+  windowMs: 60_000,
+  algorithm: "sliding-window",
+  store: new RedisCacheStore(new RedisClient(process.env.REDIS_URL)),
+  // Or reuse your app's CacheModule via DI:
+  // store: "cache", // or { cacheName: "redis" }
+  failOpen: true,   // allow requests through if Redis is temporarily unreachable (default: false)
+  onStoreError: (err) => console.error("Rate limit store error:", err),
+});
+```
+
+#### Per-Controller & Per-Route Overrides (`@RateLimit` & `@SkipRateLimit`)
+
+```ts
+import { Controller, Get, Post, RateLimit, SkipRateLimit } from "modwire";
+
+@Controller("/auth")
+export class AuthController {
+  // Isolated route-scoped bucket: 5 login attempts per minute per client
+  @Post("/login")
+  @RateLimit({
+    max: 5,
     windowMs: 60_000,
-    maxBuckets: 10_000,  // hard memory cap (default: 10,000)
-    trustProxy: false,   // default: false — ignores spoofable X-Forwarded-For!
-    // keyGenerator: (req, ctx) => ctx.user?.id ?? ctx.ip ?? "global",
-  }),
-);
+    algorithm: "sliding-window",
+    message: "Too many login attempts",
+  })
+  login() {
+    return { ok: true };
+  }
+
+  // Bypass rate limiting completely (also omits 429 in auto-generated OpenAPI)
+  @Get("/health")
+  @SkipRateLimit()
+  health() {
+    return { status: "ok" };
+  }
+}
 ```
 
 - **Safe default keying**: By default (`trustProxy: false`), `X-Forwarded-For` is ignored and clients are keyed by `ctx.ip` (populated from the real socket address by the Bun, Node.js, and Deno adapters). Enable `trustProxy: true` only when running behind a trusted reverse proxy.
-- **Full rate-limit headers on both `2xx` and `429`**: Every response includes `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`; `429 TooManyRequestsError` responses also include `Retry-After`.
+- **Automatic route bucket isolation**: Routes with `@RateLimit(...)` automatically use a route-scoped bucket (`${keyPrefix}${method}:${path}:${clientKey}`) so stricter limits (like `/auth/login`) never collide with global traffic. Set `scope: "route"` globally to isolate every route.
+- **Full rate-limit headers on both `2xx` and `429`**: Emits `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` by default (or IETF `RateLimit` / `RateLimit-Policy` with `headers: "draft-7"` / `"both"`); `429 TooManyRequestsError` responses always include `Retry-After`.
 
 ---
 

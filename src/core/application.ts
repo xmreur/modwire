@@ -34,8 +34,10 @@ import {
 } from "../routing/compiler.ts";
 import {
   corsMiddleware,
+  rateLimitMiddleware,
   securityHeadersMiddleware,
   type CorsOptions,
+  type RateLimitOptions,
   type SecurityHeadersOptions,
 } from "../security/security.ts";
 import {
@@ -327,6 +329,10 @@ export class App {
 
   enableSecurityHeaders(options?: SecurityHeadersOptions): this {
     return this.use(securityHeadersMiddleware(options));
+  }
+
+  enableRateLimit(options: RateLimitOptions): this {
+    return this.use(rateLimitMiddleware(options));
   }
 
   setGlobalPrefix(prefix: string): this {
@@ -835,6 +841,11 @@ export class App {
       request,
       method,
       ip: info?.remoteAddress,
+      route: {
+        method: route.method,
+        path: route.path,
+        rateLimit: route.rateLimit,
+      },
       url,
       params: match.params,
       config: this.config,

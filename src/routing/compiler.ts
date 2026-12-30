@@ -12,6 +12,7 @@ import type {
   CompiledModuleGraph,
   ScopedMiddlewareEntry,
 } from "../modules/compiler.ts";
+import type { RateLimitRouteConfig } from "../security/rate-limit.ts";
 import { RouteTree, type RouteMatch } from "./matcher.ts";
 import { normalizePath } from "./path.ts";
 
@@ -52,6 +53,7 @@ export interface CompiledRoute {
   readonly defaultStatus?: number;
   readonly defaultHeaders: readonly [string, string][];
   readonly maxBodyBytes?: number;
+  readonly rateLimit?: RateLimitRouteConfig;
 }
 
 export interface CompiledRouteTable {
@@ -135,6 +137,7 @@ export class RouteCompiler {
           defaultStatus: routeMeta.statusCode,
           defaultHeaders: routeMeta.headers,
           maxBodyBytes: routeMeta.maxBodyBytes,
+          rateLimit: routeMeta.rateLimit,
         };
 
         let tree = trees.get(routeMeta.method);

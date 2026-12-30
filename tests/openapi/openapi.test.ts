@@ -580,4 +580,83 @@ export async function bootstrap() {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("recognizes app.enableRateLimit() and suppresses 429 on @SkipRateLimit() routes", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-ratelimit-skip-"));
+    try {
+      const srcImport = path.resolve(import.meta.dir, "../../src/index.ts");
+      const appFile = path.join(tmpDir, "main.ts");
+
+      await writeFile(
+        appFile,
+        `import {
+  Controller,
+  Get,
+  Module,
+  ModwireFactory,
+  Post,
+  RateLimit,
+  SkipRateLimit,
+} from "${srcImport}";
+
+@Controller("/api")
+class ApiController {
+  @Get("/items")
+  list(): { ok: boolean } {
+    return { ok: true };
+  }
+
+  @Get("/health")
+  @SkipRateLimit()
+  health(): { ok: boolean } {
+    return { ok: true };
+  }
+}
+
+@Controller("/internal")
+@SkipRateLimit()
+class InternalController {
+  @Get("/ping")
+  ping(): { ok: boolean } {
+    return { ok: true };
+  }
+
+  @Post("/export")
+  @RateLimit({ max: 2, windowMs: 60_000 })
+  exportData(): { ok: boolean } {
+    return { ok: true };
+  }
+}
+
+@Module({ controllers: [ApiController, InternalController] })
+class AppModule {}
+
+export async function bootstrap() {
+  const app = await ModwireFactory.create(AppModule);
+  app.enableRateLimit({ max: 100, windowMs: 60_000 });
+  return app;
+}
+`,
+        "utf8",
+      );
+
+      const metadata = await analyzer.analyze({
+        cwd: tmpDir,
+        rootFiles: [appFile],
+        tsconfigPath: path.resolve(import.meta.dir, "../../tsconfig.json"),
+      });
+
+      const doc = generateOpenApiDocument(metadata, {
+        title: "Rate Limit Overrides API",
+        version: "1.0.0",
+      });
+
+      expect(doc.paths["/api/items"]?.get?.responses["429"]).toBeDefined();
+      expect(doc.paths["/api/health"]?.get?.responses["429"]).toBeUndefined();
+      expect(doc.paths["/internal/ping"]?.get?.responses["429"]).toBeUndefined();
+      expect(doc.paths["/internal/export"]?.post?.responses["429"]).toBeDefined();
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
