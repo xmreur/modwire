@@ -1,5 +1,6 @@
 import { MetadataRegistry, type ParamKind } from "../core/metadata.ts";
 import type { Constructor, HttpMethod, StandardSchemaV1 } from "../core/types.ts";
+import type { RateLimitOverrideOptions } from "../security/rate-limit.ts";
 
 function createRouteDecorator(method: HttpMethod) {
   return (path = "/"): MethodDecorator => {
@@ -54,6 +55,48 @@ export function BodyLimit(maxBodyBytes: number): MethodDecorator {
       propertyKey,
       maxBodyBytes,
     );
+  };
+}
+
+/**
+ * Overrides `rateLimitMiddleware` settings for a specific controller or route handler.
+ * Routes with `@RateLimit(...)` automatically use a route-scoped bucket so stricter
+ * limits (e.g. login) do not collide with global traffic.
+ */
+export function RateLimit(
+  options: RateLimitOverrideOptions,
+): ClassDecorator & MethodDecorator {
+  return (target: object, propertyKey?: string | symbol) => {
+    if (propertyKey !== undefined) {
+      MetadataRegistry.setRouteRateLimit(
+        target.constructor as Constructor,
+        propertyKey,
+        options,
+      );
+      return;
+    }
+    MetadataRegistry.setControllerRateLimit(target as Constructor, options);
+  };
+}
+
+/**
+ * Skips `rateLimitMiddleware` for a controller or specific route handler.
+ * Pass `@SkipRateLimit(false)` on a method to re-enable rate limiting inside
+ * a `@SkipRateLimit()` controller.
+ */
+export function SkipRateLimit(
+  skip = true,
+): ClassDecorator & MethodDecorator {
+  return (target: object, propertyKey?: string | symbol) => {
+    if (propertyKey !== undefined) {
+      MetadataRegistry.setRouteSkipRateLimit(
+        target.constructor as Constructor,
+        propertyKey,
+        skip,
+      );
+      return;
+    }
+    MetadataRegistry.setControllerSkipRateLimit(target as Constructor, skip);
   };
 }
 

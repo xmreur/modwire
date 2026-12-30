@@ -6,13 +6,21 @@ import {
   serializeCookie,
   type CookieOptions,
 } from "../http/cookies.ts";
+import type { RateLimitRouteConfig } from "../security/rate-limit.ts";
 import { ModwireError } from "./errors.ts";
 import type { Constructor, HttpMethod } from "./types.ts";
+
+export interface MatchedRouteInfo {
+  readonly method: HttpMethod;
+  readonly path: string;
+  readonly rateLimit?: RateLimitRouteConfig;
+}
 
 export type ProtectedContextKey =
   | "request"
   | "method"
   | "ip"
+  | "route"
   | "params"
   | "config"
   | "state"
@@ -46,6 +54,7 @@ export const PROTECTED_CONTEXT_KEYS: ReadonlySet<string> = new Set<string>([
   "request",
   "method",
   "ip",
+  "route",
   "params",
   "config",
   "state",
@@ -109,6 +118,7 @@ export class RequestContext {
   readonly request: Request;
   readonly method: HttpMethod;
   readonly ip: string | undefined;
+  readonly route: MatchedRouteInfo | undefined;
   readonly params: Record<string, string>;
   readonly config: Readonly<Record<string, unknown>>;
   readonly state: Map<string | symbol, unknown> = new Map();
@@ -130,6 +140,7 @@ export class RequestContext {
     request: Request;
     method: HttpMethod;
     ip?: string;
+    route?: MatchedRouteInfo;
     url?: URL;
     params: Record<string, string>;
     config: Readonly<Record<string, unknown>>;
@@ -142,6 +153,7 @@ export class RequestContext {
     this.request = options.request;
     this.method = options.method;
     this.ip = options.ip;
+    this.route = options.route;
     this._url = options.url;
     this.params = options.params;
     this.config = options.config;

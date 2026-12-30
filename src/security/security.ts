@@ -1,6 +1,22 @@
-import type { RequestContext } from "../core/context.ts";
-import { ModwireError, TooManyRequestsError } from "../core/errors.ts";
+import { ModwireError } from "../core/errors.ts";
 import type { Middleware } from "../middleware/middleware.ts";
+
+export {
+  CacheRateLimitStore,
+  MemoryRateLimitStore,
+  rateLimitMiddleware,
+  type CacheRateLimitStoreOptions,
+  type MemoryRateLimitStoreOptions,
+  type RateLimitAlgorithm,
+  type RateLimitCacheLike,
+  type RateLimitHeadersMode,
+  type RateLimitHit,
+  type RateLimitOptions,
+  type RateLimitOverrideOptions,
+  type RateLimitRouteConfig,
+  type RateLimitStore,
+  type RateLimitStoreOption,
+} from "./rate-limit.ts";
 
 export interface CorsOptions {
   readonly origin?: string | readonly string[] | ((origin: string) => boolean);
@@ -129,107 +145,6 @@ export function securityHeadersMiddleware(
     if (options.contentSecurityPolicy) {
       headers.set("content-security-policy", options.contentSecurityPolicy);
     }
-
-    return new Response(res.body, {
-      status: res.status,
-      statusText: res.statusText,
-      headers,
-    });
-  };
-}
-
-export interface RateLimitOptions {
-  readonly max: number;
-  readonly windowMs: number;
-  readonly maxBuckets?: number;
-  /**
-   * Trust `X-Forwarded-For` / `X-Real-IP` headers for client identification.
-   * Keep `false` (default) unless running behind a trusted reverse proxy.
-   */
-  readonly trustProxy?: boolean;
-  readonly keyGenerator?: (request: Request, ctx: RequestContext) => string;
-}
-
-export function rateLimitMiddleware(options: RateLimitOptions): Middleware {
-  const buckets = new Map<string, { count: number; resetAt: number }>();
-  const maxBuckets = options.maxBuckets ?? 10_000;
-  let nextSweepAt = Date.now() + options.windowMs;
-
-  const keyFn =
-    options.keyGenerator ??
-    ((req: Request, ctx: RequestContext) => {
-      if (options.trustProxy) {
-        const forwarded = req.headers
-          .get("x-forwarded-for")
-          ?.split(",")[0]
-          ?.trim();
-        if (forwarded) return forwarded;
-        const realIp = req.headers.get("x-real-ip")?.trim();
-        if (realIp) return realIp;
-      }
-      return ctx.ip ?? "global";
-    });
-
-  const sweepExpired = (now: number): void => {
-    for (const [k, b] of buckets) {
-      if (now >= b.resetAt) {
-        buckets.delete(k);
-      }
-    }
-    // Hard cap safety: evict oldest entries if still above maxBuckets
-    while (buckets.size > maxBuckets) {
-      const oldestKey = buckets.keys().next().value;
-      if (oldestKey === undefined) break;
-      buckets.delete(oldestKey);
-    }
-    nextSweepAt = now + options.windowMs;
-  };
-
-  return async (ctx, next) => {
-    const now = Date.now();
-    if (now >= nextSweepAt || buckets.size > maxBuckets) {
-      sweepExpired(now);
-    }
-
-    const key = keyFn(ctx.request, ctx);
-    let bucket = buckets.get(key);
-
-    if (!bucket || now >= bucket.resetAt) {
-      bucket = { count: 0, resetAt: now + options.windowMs };
-      buckets.set(key, bucket);
-    }
-
-    bucket.count++;
-    const remaining = Math.max(0, options.max - bucket.count);
-    const resetEpochSec = Math.ceil(bucket.resetAt / 1000);
-    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
-
-    ctx.setHeader("x-ratelimit-limit", String(options.max));
-    ctx.setHeader("x-ratelimit-remaining", String(remaining));
-    ctx.setHeader("x-ratelimit-reset", String(resetEpochSec));
-
-    if (bucket.count > options.max) {
-      throw new TooManyRequestsError(
-        "Too many requests",
-        {
-          limit: options.max,
-          retryAfterSeconds: retryAfterSec,
-        },
-        "TOO_MANY_REQUESTS",
-        {
-          "retry-after": String(retryAfterSec),
-          "x-ratelimit-limit": String(options.max),
-          "x-ratelimit-remaining": "0",
-          "x-ratelimit-reset": String(resetEpochSec),
-        },
-      );
-    }
-
-    const res = await next();
-    const headers = new Headers(res.headers);
-    headers.set("x-ratelimit-limit", String(options.max));
-    headers.set("x-ratelimit-remaining", String(remaining));
-    headers.set("x-ratelimit-reset", String(resetEpochSec));
 
     return new Response(res.body, {
       status: res.status,

@@ -2,6 +2,10 @@ import type { ProviderScope } from "../container/scopes.ts";
 import type { InjectionToken } from "../container/token.ts";
 import type { Provider } from "../container/provider.ts";
 import type { MiddlewareInput } from "../middleware/middleware.ts";
+import type {
+  RateLimitOverrideOptions,
+  RateLimitRouteConfig,
+} from "../security/rate-limit.ts";
 import type { Constructor, HttpMethod, StandardSchemaV1 } from "./types.ts";
 
 export interface ModuleMetadata {
@@ -27,6 +31,7 @@ export interface RouteMetadata {
   readonly statusCode?: number;
   readonly headers: readonly [string, string][];
   readonly maxBodyBytes?: number;
+  readonly rateLimit?: RateLimitRouteConfig;
 }
 
 export type ParamKind =
@@ -107,6 +112,16 @@ const routesStore = new WeakMap<
 >();
 const routeHttpCodeStore = new WeakMap<Constructor, Map<string | symbol, number>>();
 const routeBodyLimitStore = new WeakMap<Constructor, Map<string | symbol, number>>();
+const controllerRateLimitStore = new WeakMap<Constructor, RateLimitOverrideOptions>();
+const controllerSkipRateLimitStore = new WeakMap<Constructor, boolean>();
+const routeRateLimitStore = new WeakMap<
+  Constructor,
+  Map<string | symbol, RateLimitOverrideOptions>
+>();
+const routeSkipRateLimitStore = new WeakMap<
+  Constructor,
+  Map<string | symbol, boolean>
+>();
 const routeHeadersStore = new WeakMap<
   Constructor,
   Map<string | symbol, Array<[string, string]>>
@@ -222,6 +237,78 @@ export const MetadataRegistry = {
     map.set(handlerName, maxBodyBytes);
   },
 
+  setControllerRateLimit(
+    target: Constructor,
+    options: RateLimitOverrideOptions,
+  ): void {
+    controllerRateLimitStore.set(target, options);
+  },
+
+  setControllerSkipRateLimit(target: Constructor, skip: boolean): void {
+    controllerSkipRateLimitStore.set(target, skip);
+  },
+
+  setRouteRateLimit(
+    target: Constructor,
+    handlerName: string | symbol,
+    options: RateLimitOverrideOptions,
+  ): void {
+    let map = routeRateLimitStore.get(target);
+    if (!map) {
+      map = new Map();
+      routeRateLimitStore.set(target, map);
+    }
+    map.set(handlerName, options);
+  },
+
+  setRouteSkipRateLimit(
+    target: Constructor,
+    handlerName: string | symbol,
+    skip: boolean,
+  ): void {
+    let map = routeSkipRateLimitStore.get(target);
+    if (!map) {
+      map = new Map();
+      routeSkipRateLimitStore.set(target, map);
+    }
+    map.set(handlerName, skip);
+  },
+
+  getEffectiveRateLimit(
+    target: Constructor,
+    handlerName: string | symbol,
+  ): RateLimitRouteConfig | undefined {
+    const ctrlSkip = controllerSkipRateLimitStore.get(target);
+    const routeSkip = routeSkipRateLimitStore.get(target)?.get(handlerName);
+    const ctrlOverride = controllerRateLimitStore.get(target);
+    const routeOverride = routeRateLimitStore.get(target)?.get(handlerName);
+
+    if (
+      ctrlSkip === undefined &&
+      routeSkip === undefined &&
+      ctrlOverride === undefined &&
+      routeOverride === undefined
+    ) {
+      return undefined;
+    }
+
+    // Route-level @SkipRateLimit takes precedence; otherwise route-level @RateLimit
+    // re-enables rate limiting even inside a @SkipRateLimit() controller.
+    const skip =
+      routeSkip !== undefined
+        ? routeSkip
+        : routeOverride !== undefined
+          ? false
+          : ctrlSkip;
+
+    const override =
+      ctrlOverride || routeOverride
+        ? { ...ctrlOverride, ...routeOverride }
+        : undefined;
+
+    return { skip, override };
+  },
+
   addRouteHeader(
     target: Constructor,
     handlerName: string | symbol,
@@ -257,6 +344,7 @@ export const MetadataRegistry = {
         statusCode: statusMap?.get(route.handlerName),
         headers: headersMap?.get(route.handlerName) ?? [],
         maxBodyBytes: bodyLimitMap?.get(route.handlerName),
+        rateLimit: this.getEffectiveRateLimit(target, route.handlerName),
       });
     }
     return result;

@@ -185,6 +185,7 @@ interface ParsedControllerInfo {
   readonly node: ClassDeclaration;
   readonly sourceFile: SourceFile;
   readonly middleware: readonly Expression[];
+  readonly skipRateLimit?: boolean;
 }
 
 function getDecorators(node: Node): readonly Decorator[] {
@@ -376,6 +377,15 @@ export class ProjectAnalyzer {
             list.push(...node.arguments);
             perFileAppMiddleware.set(resolvedFileName, list);
           }
+          // Detect app.enableRateLimit(...)
+          if (
+            isPropertyAccessExpression(node.expression) &&
+            node.expression.name.text === "enableRateLimit"
+          ) {
+            const list = perFileAppMiddleware.get(resolvedFileName) ?? [];
+            list.push(node);
+            perFileAppMiddleware.set(resolvedFileName, list);
+          }
           // Detect ModwireFactory.create(AppModule) / App.create(AppModule)
           if (
             isPropertyAccessExpression(node.expression) &&
@@ -450,6 +460,7 @@ export class ProjectAnalyzer {
             }
           | undefined;
         const useMiddlewareExprs: Expression[] = [];
+        let ctrlSkipRateLimit: boolean | undefined;
 
         for (const dec of decorators) {
           const info = getDecoratorCall(dec);
@@ -500,6 +511,9 @@ export class ProjectAnalyzer {
             ctrlInfo = { path: ctrlPath, middleware };
           } else if (info.name === "UseMiddleware") {
             useMiddlewareExprs.push(...info.call.arguments);
+          } else if (info.name === "SkipRateLimit") {
+            const firstArg = info.call.arguments[0];
+            ctrlSkipRateLimit = firstArg?.kind !== SyntaxKind.FalseKeyword;
           }
         }
 
@@ -511,6 +525,7 @@ export class ProjectAnalyzer {
             node: stmt,
             sourceFile,
             middleware: [...ctrlInfo.middleware, ...useMiddlewareExprs],
+            skipRateLimit: ctrlSkipRateLimit,
           });
         }
       }
@@ -1144,6 +1159,8 @@ export class ProjectAnalyzer {
       let opDeprecated: boolean | undefined;
       const customResponses: ExtractedResponseMetadata[] = [];
       const routeMiddleware: Expression[] = [];
+      let routeSkipRateLimit: boolean | undefined;
+      let hasRouteRateLimit = false;
 
       for (const dec of decorators) {
         const info = getDecoratorCall(dec);
@@ -1154,6 +1171,11 @@ export class ProjectAnalyzer {
           routePath = getStringLiteralValue(info.call.arguments[0]) ?? "/";
         } else if (info.name === "UseMiddleware") {
           routeMiddleware.push(...info.call.arguments);
+        } else if (info.name === "SkipRateLimit") {
+          const firstArg = info.call.arguments[0];
+          routeSkipRateLimit = firstArg?.kind !== SyntaxKind.FalseKeyword;
+        } else if (info.name === "RateLimit") {
+          hasRouteRateLimit = true;
         } else if (info.name === "HttpCode") {
           const arg = info.call.arguments[0];
           if (arg && isNumericLiteral(arg)) {
@@ -1268,12 +1290,20 @@ export class ProjectAnalyzer {
         }
       }
 
+      const effectiveSkipRateLimit =
+        routeSkipRateLimit !== undefined
+          ? routeSkipRateLimit
+          : hasRouteRateLimit
+            ? false
+            : Boolean(ctrl.skipRateLimit);
+
       // Interprocedural static scan for thrown errors & auth security schemes across middleware, controller & services
       const { errorHints, security } = await this.scanBehavior(
         member,
         checker,
         [...moduleMiddleware, ...ctrl.middleware, ...routeMiddleware],
         securitySchemes,
+        effectiveSkipRateLimit,
       );
 
       result.push({
@@ -1478,6 +1508,7 @@ export class ProjectAnalyzer {
     checker: Checker,
     middlewareExprs: readonly Expression[],
     securitySchemes: Record<string, OpenApiSecurityScheme>,
+    skipRateLimit = false,
   ): Promise<{
     errorHints: ExtractedErrorHint[];
     security: Record<string, readonly string[]>[];
@@ -1710,7 +1741,16 @@ export class ProjectAnalyzer {
         ) {
           calleeBody = decl.initializer.body;
         } else if (inMiddleware && isCallExpression(decl.initializer)) {
-          checkBuiltInMiddlewareCall(decl.initializer);
+          if (isRateLimitCall(decl.initializer)) {
+            if (!skipRateLimit) {
+              recordHint(
+                429,
+                "TOO_MANY_REQUESTS",
+                "TooManyRequestsError (TOO_MANY_REQUESTS)",
+              );
+            }
+            return;
+          }
           await scanCalleeExpression(
             decl.initializer.expression,
             depth + 1,
@@ -1725,20 +1765,14 @@ export class ProjectAnalyzer {
       }
     };
 
-    const checkBuiltInMiddlewareCall = (call: CallExpression): void => {
+    const isRateLimitCall = (call: CallExpression): boolean => {
       const callee = call.expression;
       const fnName = isIdentifier(callee)
         ? callee.text
         : isPropertyAccessExpression(callee)
           ? callee.name.text
           : undefined;
-      if (fnName === "rateLimitMiddleware") {
-        recordHint(
-          429,
-          "TOO_MANY_REQUESTS",
-          "TooManyRequestsError (TOO_MANY_REQUESTS)",
-        );
-      }
+      return fnName === "rateLimitMiddleware" || fnName === "enableRateLimit";
     };
 
     // Scan attached middleware (app -> module -> controller -> route)
@@ -1746,7 +1780,16 @@ export class ProjectAnalyzer {
       if (isArrowFunction(mwExpr) || isFunctionExpression(mwExpr)) {
         await scanBody(mwExpr.body, 0, true);
       } else if (isCallExpression(mwExpr)) {
-        checkBuiltInMiddlewareCall(mwExpr);
+        if (isRateLimitCall(mwExpr)) {
+          if (!skipRateLimit) {
+            recordHint(
+              429,
+              "TOO_MANY_REQUESTS",
+              "TooManyRequestsError (TOO_MANY_REQUESTS)",
+            );
+          }
+          continue;
+        }
         await scanCalleeExpression(mwExpr.expression, 0, true);
       } else {
         await scanCalleeExpression(mwExpr, 0, true);

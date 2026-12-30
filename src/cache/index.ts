@@ -20,6 +20,10 @@ export {
 } from "./stores/redis.store.ts";
 export { getCacheToken, InjectCache } from "./tokens.ts";
 export {
+  CacheRateLimitStore,
+  type CacheRateLimitStoreOptions,
+} from "../security/rate-limit.ts";
+export {
   defaultJsonSerializer,
   type CacheEntryInput,
   type CacheHealthStatus,
