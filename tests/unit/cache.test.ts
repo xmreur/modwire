@@ -436,4 +436,331 @@ describe("Caching Module (modwire/cache)", () => {
 
     await app.close();
   });
+
+  test("MemoryCacheStore and CacheService support incr, decr, ttl, expire, setIfAbsent, and getDel", async () => {
+    const store = new MemoryCacheStore({ maxEntries: 10 });
+    const cache = new CacheService(store, { keyPrefix: "app:" });
+
+    // incr / decr on missing keys and existing counters
+    expect(await cache.incr("hits")).toBe(1);
+    expect(await cache.incr("hits", 4)).toBe(5);
+    expect(await cache.decr("hits")).toBe(4);
+    expect(await cache.decr("hits", 6)).toBe(-2);
+    expect(await cache.get<number>("hits")).toBe(-2);
+    expect(store.get<number>("app:hits")).toBe(-2);
+    expect(await cache.ttl("hits")).toBe(-1);
+
+    // decr on missing key starts from 0
+    expect(await cache.decr("missing-counter", 3)).toBe(-3);
+
+    // Fixed-window TTL on incr: sets TTL on creation without extending on subsequent hits
+    expect(await cache.incr("rl:ip1", 1, 80)).toBe(1);
+    const initialTtl = await cache.ttl("rl:ip1");
+    expect(initialTtl).toBeDefined();
+    expect(initialTtl!).toBeGreaterThan(0);
+    expect(initialTtl!).toBeLessThanOrEqual(80);
+
+    await new Promise((r) => setTimeout(r, 25));
+    expect(await cache.incr("rl:ip1", 1, 500)).toBe(2);
+    const afterTtl = await cache.ttl("rl:ip1");
+    expect(afterTtl!).toBeLessThanOrEqual(initialTtl!);
+
+    // expire() explicitly updates TTL, and ttlMs <= 0 deletes the key
+    expect(await cache.expire("rl:ip1", 5000)).toBe(true);
+    expect((await cache.ttl("rl:ip1"))!).toBeGreaterThan(1000);
+    expect(await cache.expire("nonexistent", 1000)).toBe(false);
+    expect(await cache.expire("rl:ip1", 0)).toBe(true);
+    expect(await cache.ttl("rl:ip1")).toBeUndefined();
+    expect(await cache.has("rl:ip1")).toBe(false);
+
+    // Non-numeric value & non-integer delta validation
+    await cache.set("str", "hello");
+    await expect(cache.incr("str")).rejects.toThrow(TypeError);
+    await expect(cache.incr("hits", 1.5)).rejects.toThrow(RangeError);
+    await expect(cache.decr("hits", Number.NaN)).rejects.toThrow(RangeError);
+
+    // setIfAbsent (SET NX)
+    expect(await cache.setIfAbsent("lock:1", "owner-a", 30)).toBe(true);
+    expect(await cache.setIfAbsent("lock:1", "owner-b", 30)).toBe(false);
+    expect(await cache.get<string>("lock:1")).toBe("owner-a");
+    await new Promise((r) => setTimeout(r, 45));
+    expect(await cache.setIfAbsent("lock:1", "owner-b", 1000)).toBe(true);
+    expect(await cache.get<string>("lock:1")).toBe("owner-b");
+
+    // getDel (atomic read + delete)
+    expect(await cache.getDel<string>("lock:1")).toBe("owner-b");
+    expect(await cache.getDel<string>("lock:1")).toBeUndefined();
+    expect(await cache.has("lock:1")).toBe(false);
+
+    // Minimal custom CacheStore without optional atomic methods
+    const bareMap = new Map<string, unknown>();
+    const bareCache = new CacheService({
+      get: <T>(k: string) => bareMap.get(k) as T | undefined,
+      set: (k: string, v: unknown) => {
+        bareMap.set(k, v);
+      },
+      del: (k: string) => bareMap.delete(k),
+      has: (k: string) => bareMap.has(k),
+    });
+    await expect(bareCache.incr("k")).rejects.toThrow(/does not support incr/);
+    await expect(bareCache.decr("k")).rejects.toThrow(/does not support decr/);
+    await expect(bareCache.ttl("k")).rejects.toThrow(/does not support ttl/);
+    await expect(bareCache.expire("k", 100)).rejects.toThrow(/does not support expire/);
+    await expect(bareCache.setIfAbsent("k", 1)).rejects.toThrow(
+      /does not support setIfAbsent/,
+    );
+    await bareCache.set("nonce", "abc");
+    expect(await bareCache.getDel<string>("nonce")).toBe("abc");
+    expect(await bareCache.has("nonce")).toBe(false);
+  });
+
+  test("RedisCacheStore supports atomic incr, decr, ttl, expire, setIfAbsent, getDel across dialects and preserves TClient type", async () => {
+    // 1. ioredis dialect + custom typed client method preserved via generic TClient
+    const ioData = new Map<string, string>();
+    const ioTtl = new Map<string, number>();
+    const ioCalls: string[] = [];
+    interface CustomIoRedis extends RedisClientLike {
+      readonly status: string;
+      hgetall(key: string): Promise<Record<string, string>>;
+    }
+    const ioredisClient: CustomIoRedis = {
+      status: "ready",
+      async get(k: string) {
+        return ioData.get(k) ?? null;
+      },
+      async set(k: string, v: string, ...args: unknown[]) {
+        ioCalls.push(`set:${k}:${args.join(":")}`);
+        if (args.includes("NX") && ioData.has(k)) return null;
+        ioData.set(k, v);
+        const pxIdx = args.indexOf("PX");
+        if (pxIdx !== -1) ioTtl.set(k, Number(args[pxIdx + 1]));
+        return "OK";
+      },
+      async del(...keys: string[]) {
+        let n = 0;
+        for (const k of keys) {
+          ioTtl.delete(k);
+          if (ioData.delete(k)) n++;
+        }
+        return n;
+      },
+      async incrby(k: string, by: number) {
+        const next = Number(ioData.get(k) ?? 0) + by;
+        ioData.set(k, String(next));
+        return next;
+      },
+      async decrby(k: string, by: number) {
+        const next = Number(ioData.get(k) ?? 0) - by;
+        ioData.set(k, String(next));
+        return next;
+      },
+      async pttl(k: string) {
+        if (!ioData.has(k)) return -2;
+        return ioTtl.get(k) ?? -1;
+      },
+      async pexpire(k: string, ms: number) {
+        if (!ioData.has(k)) return 0;
+        ioTtl.set(k, ms);
+        return 1;
+      },
+      async getdel(k: string) {
+        const val = ioData.get(k) ?? null;
+        ioData.delete(k);
+        ioTtl.delete(k);
+        return val;
+      },
+      async hgetall(key: string) {
+        return { key };
+      },
+    };
+
+    const ioStore = new RedisCacheStore(ioredisClient, { keyPrefix: "p:" });
+    const ioCache = new CacheService(ioStore);
+    // Generic TClient preserves native methods on cache.store.client without casting
+    expect(await ioCache.store.client.hgetall("profile:1")).toEqual({
+      key: "profile:1",
+    });
+
+    expect(await ioCache.incr("views", 1, 5000)).toBe(1);
+    expect(await ioCache.ttl("views")).toBe(5000);
+    // Subsequent increment does not overwrite existing TTL
+    expect(await ioCache.incr("views", 2, 9999)).toBe(3);
+    expect(await ioCache.ttl("views")).toBe(5000);
+    expect(await ioCache.decr("views", 1)).toBe(2);
+    expect(await ioCache.expire("views", 10_000)).toBe(true);
+    expect(await ioCache.ttl("views")).toBe(10_000);
+    expect(await ioCache.ttl("missing")).toBeUndefined();
+
+    expect(await ioCache.setIfAbsent("once", { id: 1 }, 3000)).toBe(true);
+    expect(await ioCache.setIfAbsent("once", { id: 2 }, 3000)).toBe(false);
+    expect(ioCalls).toContain("set:p:once:PX:3000:NX");
+    expect(await ioCache.getDel<{ id: number }>("once")).toEqual({ id: 1 });
+    expect(await ioCache.getDel<{ id: number }>("once")).toBeUndefined();
+
+    // 2. node-redis v4 dialect (camelCase incrBy / decrBy / pTTL / pExpire / getDel / { NX, PX })
+    const nodeData = new Map<string, string>();
+    const nodeTtl = new Map<string, number>();
+    let lastNodeOpts: unknown;
+    const nodeClient: RedisClientLike = {
+      isOpen: true,
+      async get(k: string) {
+        return nodeData.get(k) ?? null;
+      },
+      async set(k: string, v: string, opts?: { NX?: boolean; PX?: number }) {
+        lastNodeOpts = opts;
+        if (opts?.NX && nodeData.has(k)) return null;
+        nodeData.set(k, v);
+        if (opts?.PX) nodeTtl.set(k, opts.PX);
+        return "OK";
+      },
+      async del(keys: string | string[]) {
+        const list = Array.isArray(keys) ? keys : [keys];
+        let n = 0;
+        for (const k of list) {
+          nodeTtl.delete(k);
+          if (nodeData.delete(k)) n++;
+        }
+        return n;
+      },
+      async incrBy(k: string, by: number) {
+        const next = Number(nodeData.get(k) ?? 0) + by;
+        nodeData.set(k, String(next));
+        return next;
+      },
+      async decrBy(k: string, by: number) {
+        const next = Number(nodeData.get(k) ?? 0) - by;
+        nodeData.set(k, String(next));
+        return next;
+      },
+      async pTTL(k: string) {
+        if (!nodeData.has(k)) return -2;
+        return nodeTtl.get(k) ?? -1;
+      },
+      async pExpire(k: string, ms: number) {
+        if (!nodeData.has(k)) return false;
+        nodeTtl.set(k, ms);
+        return true;
+      },
+      async getDel(k: string) {
+        const v = nodeData.get(k) ?? null;
+        nodeData.delete(k);
+        return v;
+      },
+    };
+    const nodeStore = new RedisCacheStore(nodeClient);
+    expect(await nodeStore.incr("c", 5, 2000)).toBe(5);
+    expect(await nodeStore.decr("c", 2)).toBe(3);
+    expect(await nodeStore.ttl("c")).toBe(2000);
+    expect(await nodeStore.expire("c", 4000)).toBe(true);
+    expect(await nodeStore.ttl("c")).toBe(4000);
+    expect(await nodeStore.setIfAbsent("k", "v", 1500)).toBe(true);
+    expect(lastNodeOpts).toEqual({ NX: true, PX: 1500 });
+    expect(await nodeStore.setIfAbsent("k", "v2", 1500)).toBe(false);
+    expect(await nodeStore.getDel<string>("k")).toBe("v");
+
+    // 3. Bun.RedisClient dialect (send("INCRBY" | "DECRBY" | "PTTL" | "PEXPIRE" | "SET ... NX" | "GETDEL"))
+    const bunData = new Map<string, string>();
+    const bunTtl = new Map<string, number>();
+    const bunSent: [string, readonly string[]][] = [];
+    const bunClient: RedisClientLike = {
+      async get(k: string) {
+        return bunData.get(k) ?? null;
+      },
+      async set(k: string, v: string) {
+        bunData.set(k, v);
+      },
+      async del(...keys: string[]) {
+        let n = 0;
+        for (const k of keys) if (bunData.delete(k)) n++;
+        return n;
+      },
+      async send(cmd: string, args: readonly string[]) {
+        bunSent.push([cmd, args]);
+        const key = args[0] ?? "";
+        if (cmd === "INCRBY") {
+          const next = Number(bunData.get(key) ?? 0) + Number(args[1]);
+          bunData.set(key, String(next));
+          return next;
+        }
+        if (cmd === "DECRBY") {
+          const next = Number(bunData.get(key) ?? 0) - Number(args[1]);
+          bunData.set(key, String(next));
+          return next;
+        }
+        if (cmd === "PEXPIRE") {
+          if (!bunData.has(key)) return 0;
+          bunTtl.set(key, Number(args[1]));
+          return 1;
+        }
+        if (cmd === "PTTL") {
+          if (!bunData.has(key)) return -2;
+          return bunTtl.get(key) ?? -1;
+        }
+        if (cmd === "SET") {
+          if (args.includes("NX") && bunData.has(key)) return null;
+          bunData.set(key, args[1] ?? "");
+          return "OK";
+        }
+        if (cmd === "GETDEL") {
+          const val = bunData.get(key) ?? null;
+          bunData.delete(key);
+          return val;
+        }
+        return null;
+      },
+    };
+    const bunStore = new RedisCacheStore(bunClient);
+    expect(await bunStore.incr("n", 2, 3000)).toBe(2);
+    expect(await bunStore.decr("n", 1)).toBe(1);
+    expect(await bunStore.ttl("n")).toBe(3000);
+    expect(await bunStore.setIfAbsent("nx", 42, 1000)).toBe(true);
+    expect(await bunStore.setIfAbsent("nx", 99, 1000)).toBe(false);
+    expect(await bunStore.getDel<number>("nx")).toBe(42);
+    expect(bunSent).toContainEqual(["INCRBY", ["n", "2"]]);
+    expect(bunSent).toContainEqual(["PEXPIRE", ["n", "3000"]]);
+    expect(bunSent).toContainEqual(["DECRBY", ["n", "1"]]);
+    expect(bunSent).toContainEqual(["PTTL", ["n"]]);
+    expect(bunSent).toContainEqual(["SET", ["nx", "42", "PX", "1000", "NX"]]);
+    expect(bunSent).toContainEqual(["GETDEL", ["nx"]]);
+
+    // 4. Upstash dialect ({ nx, px })
+    const upData = new Map<string, unknown>();
+    let lastUpOpts: unknown;
+    const upClient: RedisClientLike = {
+      async get(k: string) {
+        return upData.get(k) ?? null;
+      },
+      async set(k: string, v: string, opts?: { nx?: boolean; px?: number }) {
+        lastUpOpts = opts;
+        if (opts?.nx && upData.has(k)) return null;
+        upData.set(k, JSON.parse(v));
+        return "OK";
+      },
+      async del(...keys: string[]) {
+        let n = 0;
+        for (const k of keys) if (upData.delete(k)) n++;
+        return n;
+      },
+      async incrby(k: string, by: number) {
+        const next = Number(upData.get(k) ?? 0) + by;
+        upData.set(k, next);
+        return next;
+      },
+      async decrby(k: string, by: number) {
+        const next = Number(upData.get(k) ?? 0) - by;
+        upData.set(k, next);
+        return next;
+      },
+      async pttl(k: string) {
+        return upData.has(k) ? -1 : -2;
+      },
+    };
+    const upStore = new RedisCacheStore(upClient);
+    expect(await upStore.incr("u", 3)).toBe(3);
+    expect(await upStore.decr("u", 1)).toBe(2);
+    expect(await upStore.ttl("u")).toBe(-1);
+    expect(await upStore.setIfAbsent("u2", { ok: true }, 750)).toBe(true);
+    expect(lastUpOpts).toEqual({ nx: true, px: 750 });
+    expect(await upStore.getDel<{ ok: boolean }>("u2")).toEqual({ ok: true });
+  });
 });

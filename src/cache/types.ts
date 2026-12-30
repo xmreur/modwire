@@ -61,6 +61,17 @@ export interface CacheStore {
   mdel?(keys: readonly string[]): Promise<number> | number;
   clear?(prefix?: string): Promise<void> | void;
 
+  incr?(key: string, by?: number, ttlMs?: number): Promise<number> | number;
+  decr?(key: string, by?: number, ttlMs?: number): Promise<number> | number;
+  ttl?(key: string): Promise<number | undefined> | number | undefined;
+  expire?(key: string, ttlMs: number): Promise<boolean> | boolean;
+  setIfAbsent?<T = unknown>(
+    key: string,
+    value: T,
+    ttlMs?: number,
+  ): Promise<boolean> | boolean;
+  getDel?<T = unknown>(key: string): Promise<T | undefined> | T | undefined;
+
   connect?(): Promise<void> | void;
   close?(): Promise<void> | void;
   ping?(): Promise<boolean> | boolean;

@@ -188,6 +188,91 @@ export class CacheService<TStore extends CacheStore = CacheStore>
     return results.filter(Boolean).length;
   }
 
+  /**
+   * Atomically increments a numeric counter key by `by` (default: `1`) and returns
+   * the new value. Initializes missing keys from `0`.
+   *
+   * When `ttlMs` is provided (or a module default `ttlMs` is configured), it is
+   * applied on key creation without resetting an existing expiration (fixed-window
+   * friendly). Use `expire()` to update an existing key's TTL.
+   */
+  async incr(key: string, by = 1, ttlMs?: number): Promise<number> {
+    if (typeof this.store.incr !== "function") {
+      throw new Error("Configured CacheStore does not support incr()");
+    }
+    return await this.store.incr(this.resolveKey(key), by, this.resolveTtl(ttlMs));
+  }
+
+  /**
+   * Atomically decrements a numeric counter key by `by` (default: `1`) and returns
+   * the new value. Initializes missing keys from `0`.
+   *
+   * When `ttlMs` is provided (or a module default `ttlMs` is configured), it is
+   * applied on key creation without resetting an existing expiration.
+   */
+  async decr(key: string, by = 1, ttlMs?: number): Promise<number> {
+    if (typeof this.store.decr !== "function") {
+      throw new Error("Configured CacheStore does not support decr()");
+    }
+    return await this.store.decr(this.resolveKey(key), by, this.resolveTtl(ttlMs));
+  }
+
+  /**
+   * Returns the remaining time-to-live for `key` in milliseconds, `-1` if the key
+   * exists without an expiration, or `undefined` if the key does not exist.
+   */
+  async ttl(key: string): Promise<number | undefined> {
+    if (typeof this.store.ttl !== "function") {
+      throw new Error("Configured CacheStore does not support ttl()");
+    }
+    return await this.store.ttl(this.resolveKey(key));
+  }
+
+  /**
+   * Updates the expiration of an existing key in milliseconds.
+   * Returns `true` if the key exists and its timeout was updated, or `false` if missing.
+   */
+  async expire(key: string, ttlMs: number): Promise<boolean> {
+    if (typeof this.store.expire !== "function") {
+      throw new Error("Configured CacheStore does not support expire()");
+    }
+    return await this.store.expire(this.resolveKey(key), ttlMs);
+  }
+
+  /**
+   * Atomically sets `key` only if it does not already exist (`SET ... NX`).
+   * Returns `true` if the key was created, or `false` if it already existed.
+   */
+  async setIfAbsent<T = unknown>(
+    key: string,
+    value: T,
+    ttlMs?: number,
+  ): Promise<boolean> {
+    if (typeof this.store.setIfAbsent !== "function") {
+      throw new Error("Configured CacheStore does not support setIfAbsent()");
+    }
+    return await this.store.setIfAbsent(
+      this.resolveKey(key),
+      value,
+      this.resolveTtl(ttlMs),
+    );
+  }
+
+  /**
+   * Atomically reads and deletes `key`, returning its previous value or `undefined`.
+   */
+  async getDel<T = unknown>(key: string): Promise<T | undefined> {
+    const resolved = this.resolveKey(key);
+    if (typeof this.store.getDel === "function") {
+      return await this.store.getDel<T>(resolved);
+    }
+    const value = await this.store.get<T>(resolved);
+    if (value !== undefined) {
+      await this.store.del(resolved);
+    }
+    return value;
+  }
+
   async clear(prefix?: string): Promise<void> {
     if (typeof this.store.clear !== "function") return;
     const fullPrefix =

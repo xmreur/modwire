@@ -200,9 +200,17 @@ export class SettingsService {
 | `mget<T>(keys)` | Batch get in key order |
 | `mset(entries)` | Batch set `{ key, value, ttlMs? }[]` |
 | `mdel(keys)` | Batch delete (returns removed count) |
+| `incr(key, by?, ttlMs?)` | Atomically increment a numeric counter (`by` defaults to `1`); sets `ttlMs` on creation without resetting an existing expiry |
+| `decr(key, by?, ttlMs?)` | Atomically decrement a numeric counter (`by` defaults to `1`); sets `ttlMs` on creation without resetting an existing expiry |
+| `ttl(key)` | Remaining TTL in milliseconds (`-1` if persistent, `undefined` if missing) |
+| `expire(key, ttlMs)` | Update the TTL of an existing key in milliseconds (`false` if missing) |
+| `setIfAbsent<T>(key, value, ttlMs?)` | Atomically set only if the key does not exist (`SET ... NX`) |
+| `getDel<T>(key)` | Atomically read and delete a key (`GETDEL`) |
 | `clear(prefix?)` | Clear all entries (or all entries matching `prefix`) |
 | `wrap<T>(key, factory, opts?)` | Cache-aside lookup with **in-flight stampede protection** |
 | `ping(timeoutMs?)` | Timed health check returning `{ ok, latencyMs, error? }` |
+
+`RedisCacheStore<TClient>` is generic over its underlying client type, so when you need Redis-specific data structures (`HSET`, `ZADD`, Lua scripts, etc.), injecting `CacheService<RedisCacheStore<Redis>>` gives you typed access via `cache.store.client` without casting.
 
 ### Stampede Protection (`cache.wrap()`)
 
