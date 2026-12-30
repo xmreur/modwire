@@ -22,6 +22,17 @@ export interface RedisClientLike {
   del(...keys: any[]): Promise<number | unknown> | number | unknown;
   exists?(key: string): Promise<number | boolean> | number | boolean;
   pexpire?(key: string, ms: number): Promise<unknown> | unknown;
+  pExpire?(key: string, ms: number): Promise<unknown> | unknown;
+  pttl?(key: string): Promise<number | unknown> | number | unknown;
+  pTTL?(key: string): Promise<number | unknown> | number | unknown;
+  incr?(key: string): Promise<number | unknown> | number | unknown;
+  incrby?(key: string, increment: number): Promise<number | unknown> | number | unknown;
+  incrBy?(key: string, increment: number): Promise<number | unknown> | number | unknown;
+  decr?(key: string): Promise<number | unknown> | number | unknown;
+  decrby?(key: string, decrement: number): Promise<number | unknown> | number | unknown;
+  decrBy?(key: string, decrement: number): Promise<number | unknown> | number | unknown;
+  getdel?(key: string): Promise<unknown> | unknown;
+  getDel?(key: string): Promise<unknown> | unknown;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   mget?(...keys: any[]): Promise<unknown[]> | unknown[];
   mGet?(keys: readonly string[]): Promise<unknown[]> | unknown[];
@@ -79,15 +90,17 @@ function detectDialect(client: RedisClientLike): Exclude<RedisDialect, "auto"> {
  * Zero-dependency Redis `CacheStore` wrapping any compatible Redis client
  * (`Bun.RedisClient`, `ioredis`, `node-redis` v4+, or `@upstash/redis`).
  */
-export class RedisCacheStore implements CacheStore {
-  readonly client: RedisClientLike;
+export class RedisCacheStore<TClient extends RedisClientLike = RedisClientLike>
+  implements CacheStore
+{
+  readonly client: TClient;
   private readonly dialect: Exclude<RedisDialect, "auto">;
   private readonly keyPrefix: string;
   private readonly serializer: CacheSerializer;
   private readonly scanCount: number;
 
   constructor(
-    client: RedisClientLike,
+    client: TClient,
     options: RedisCacheStoreOptions = {},
   ) {
     this.client = client;
@@ -207,6 +220,202 @@ export class RedisCacheStore implements CacheStore {
     }
     const res = await this.client.del(...fullKeys);
     return Number(res) || 0;
+  }
+
+  async incr(key: string, by = 1, ttlMs?: number): Promise<number> {
+    if (!Number.isSafeInteger(by)) {
+      throw new RangeError(
+        `Cache incr() delta must be a safe integer, received: ${by}`,
+      );
+    }
+    const k = this.fullKey(key);
+    let next: number;
+
+    if (this.dialect === "bun" && typeof this.client.send === "function") {
+      const res = await this.client.send("INCRBY", [k, String(by)]);
+      next = Number(res);
+    } else if (this.dialect === "node-redis" && typeof this.client.incrBy === "function") {
+      next = Number(await this.client.incrBy(k, by));
+    } else if (typeof this.client.incrby === "function") {
+      next = Number(await this.client.incrby(k, by));
+    } else if (typeof this.client.incrBy === "function") {
+      next = Number(await this.client.incrBy(k, by));
+    } else if (by === 1 && typeof this.client.incr === "function") {
+      next = Number(await this.client.incr(k));
+    } else if (typeof this.client.send === "function") {
+      next = Number(await this.client.send("INCRBY", [k, String(by)]));
+    } else {
+      throw new Error(
+        "Redis client does not expose incrby(), incrBy(), incr(), or send()",
+      );
+    }
+
+    if (ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0 && next === by) {
+      await this.expireRaw(k, Math.max(1, Math.round(ttlMs)));
+    }
+    return next;
+  }
+
+  async decr(key: string, by = 1, ttlMs?: number): Promise<number> {
+    if (!Number.isSafeInteger(by)) {
+      throw new RangeError(
+        `Cache decr() delta must be a safe integer, received: ${by}`,
+      );
+    }
+    const k = this.fullKey(key);
+    let next: number;
+
+    if (this.dialect === "bun" && typeof this.client.send === "function") {
+      const res = await this.client.send("DECRBY", [k, String(by)]);
+      next = Number(res);
+    } else if (this.dialect === "node-redis" && typeof this.client.decrBy === "function") {
+      next = Number(await this.client.decrBy(k, by));
+    } else if (typeof this.client.decrby === "function") {
+      next = Number(await this.client.decrby(k, by));
+    } else if (typeof this.client.decrBy === "function") {
+      next = Number(await this.client.decrBy(k, by));
+    } else if (by === 1 && typeof this.client.decr === "function") {
+      next = Number(await this.client.decr(k));
+    } else if (typeof this.client.send === "function") {
+      next = Number(await this.client.send("DECRBY", [k, String(by)]));
+    } else {
+      return this.incr(key, -by, ttlMs);
+    }
+
+    if (ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0 && next === -by) {
+      await this.expireRaw(k, Math.max(1, Math.round(ttlMs)));
+    }
+    return next;
+  }
+
+  async ttl(key: string): Promise<number | undefined> {
+    const k = this.fullKey(key);
+    let raw: unknown;
+
+    if (this.dialect === "bun" && typeof this.client.send === "function") {
+      raw = await this.client.send("PTTL", [k]);
+    } else if (this.dialect === "node-redis" && typeof this.client.pTTL === "function") {
+      raw = await this.client.pTTL(k);
+    } else if (typeof this.client.pttl === "function") {
+      raw = await this.client.pttl(k);
+    } else if (typeof this.client.pTTL === "function") {
+      raw = await this.client.pTTL(k);
+    } else if (typeof this.client.send === "function") {
+      raw = await this.client.send("PTTL", [k]);
+    } else {
+      throw new Error("Redis client does not expose pttl(), pTTL(), or send()");
+    }
+
+    if (raw === null || raw === undefined) return undefined;
+    const ms = Number(raw);
+    if (ms === -2) return undefined;
+    if (ms === -1) return -1;
+    return ms;
+  }
+
+  async expire(key: string, ttlMs: number): Promise<boolean> {
+    if (!Number.isFinite(ttlMs)) return false;
+    if (ttlMs <= 0) {
+      return this.del(key);
+    }
+    return this.expireRaw(this.fullKey(key), Math.max(1, Math.round(ttlMs)));
+  }
+
+  async setIfAbsent<T = unknown>(
+    key: string,
+    value: T,
+    ttlMs?: number,
+  ): Promise<boolean> {
+    if (ttlMs !== undefined && ttlMs <= 0) {
+      return false;
+    }
+
+    const k = this.fullKey(key);
+    const encoded = this.serializer.serialize(value);
+    const hasTtl = ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0;
+    const ms = hasTtl ? Math.max(1, Math.round(ttlMs)) : undefined;
+
+    let res: unknown;
+    switch (this.dialect) {
+      case "node-redis":
+        res = await this.client.set(
+          k,
+          encoded,
+          ms ? { NX: true, PX: ms } : { NX: true },
+        );
+        break;
+      case "upstash":
+        res = await this.client.set(
+          k,
+          encoded,
+          ms ? { nx: true, px: ms } : { nx: true },
+        );
+        break;
+      case "bun":
+        if (typeof this.client.send === "function") {
+          res = await this.client.send(
+            "SET",
+            ms ? [k, encoded, "PX", String(ms), "NX"] : [k, encoded, "NX"],
+          );
+        } else {
+          res = ms
+            ? await this.client.set(k, encoded, "PX", ms, "NX")
+            : await this.client.set(k, encoded, "NX");
+        }
+        break;
+      case "ioredis":
+      default:
+        res = ms
+          ? await this.client.set(k, encoded, "PX", ms, "NX")
+          : await this.client.set(k, encoded, "NX");
+        break;
+    }
+
+    return res === "OK" || res === true;
+  }
+
+  async getDel<T = unknown>(key: string): Promise<T | undefined> {
+    const k = this.fullKey(key);
+    let raw: unknown;
+
+    if (this.dialect === "bun" && typeof this.client.send === "function") {
+      raw = await this.client.send("GETDEL", [k]);
+    } else if (this.dialect === "node-redis" && typeof this.client.getDel === "function") {
+      raw = await this.client.getDel(k);
+    } else if (typeof this.client.getdel === "function") {
+      raw = await this.client.getdel(k);
+    } else if (typeof this.client.getDel === "function") {
+      raw = await this.client.getDel(k);
+    } else if (typeof this.client.send === "function") {
+      raw = await this.client.send("GETDEL", [k]);
+    } else {
+      raw = await this.client.get(k);
+      if (raw !== null && raw !== undefined) {
+        await this.client.del(k);
+      }
+    }
+
+    return this.decode<T>(raw);
+  }
+
+  private async expireRaw(fullKey: string, ms: number): Promise<boolean> {
+    let res: unknown;
+    if (this.dialect === "bun" && typeof this.client.send === "function") {
+      res = await this.client.send("PEXPIRE", [fullKey, String(ms)]);
+    } else if (this.dialect === "node-redis" && typeof this.client.pExpire === "function") {
+      res = await this.client.pExpire(fullKey, ms);
+    } else if (typeof this.client.pexpire === "function") {
+      res = await this.client.pexpire(fullKey, ms);
+    } else if (typeof this.client.pExpire === "function") {
+      res = await this.client.pExpire(fullKey, ms);
+    } else if (typeof this.client.send === "function") {
+      res = await this.client.send("PEXPIRE", [fullKey, String(ms)]);
+    } else {
+      throw new Error(
+        "Redis client does not expose pexpire(), pExpire(), or send()",
+      );
+    }
+    return res === true || Number(res) > 0;
   }
 
   async clear(prefix?: string): Promise<void> {

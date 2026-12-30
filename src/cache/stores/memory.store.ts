@@ -107,6 +107,72 @@ export class MemoryCacheStore implements CacheStore {
     return removed;
   }
 
+  incr(key: string, by = 1, ttlMs?: number): number {
+    if (!Number.isSafeInteger(by)) {
+      throw new RangeError(
+        `Cache incr() delta must be a safe integer, received: ${by}`,
+      );
+    }
+    return this.adjustCounter(key, by, ttlMs);
+  }
+
+  decr(key: string, by = 1, ttlMs?: number): number {
+    if (!Number.isSafeInteger(by)) {
+      throw new RangeError(
+        `Cache decr() delta must be a safe integer, received: ${by}`,
+      );
+    }
+    return this.adjustCounter(key, -by, ttlMs);
+  }
+
+  ttl(key: string): number | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt !== undefined) {
+      const remaining = entry.expiresAt - Date.now();
+      if (remaining <= 0) {
+        this.entries.delete(key);
+        return undefined;
+      }
+      return remaining;
+    }
+    return -1;
+  }
+
+  expire(key: string, ttlMs: number): boolean {
+    const entry = this.entries.get(key);
+    if (!entry) return false;
+    if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
+      this.entries.delete(key);
+      return false;
+    }
+    if (!Number.isFinite(ttlMs)) return false;
+    if (ttlMs <= 0) {
+      this.entries.delete(key);
+      return true;
+    }
+    entry.expiresAt = Date.now() + ttlMs;
+    return true;
+  }
+
+  setIfAbsent<T = unknown>(key: string, value: T, ttlMs?: number): boolean {
+    if (this.has(key)) return false;
+    if (ttlMs !== undefined && ttlMs <= 0) return false;
+    this.set(key, value, ttlMs);
+    return true;
+  }
+
+  getDel<T = unknown>(key: string): T | undefined {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    this.entries.delete(key);
+    if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
+      return undefined;
+    }
+    const val = entry.value as T;
+    return this.clone ? structuredClone(val) : val;
+  }
+
   clear(prefix?: string): void {
     if (!prefix) {
       this.entries.clear();
@@ -133,6 +199,53 @@ export class MemoryCacheStore implements CacheStore {
 
   close(): void {
     this.entries.clear();
+  }
+
+  private adjustCounter(key: string, delta: number, ttlMs?: number): number {
+    const now = Date.now();
+    const existing = this.entries.get(key);
+
+    if (existing && (existing.expiresAt === undefined || now < existing.expiresAt)) {
+      if (typeof existing.value !== "number" || !Number.isFinite(existing.value)) {
+        throw new TypeError(
+          `Cache key "${key}" does not hold a numeric value and cannot be incremented`,
+        );
+      }
+      const next = existing.value + delta;
+      const expiresAt =
+        existing.expiresAt !== undefined
+          ? existing.expiresAt
+          : ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0
+            ? now + ttlMs
+            : undefined;
+      this.entries.delete(key);
+      this.entries.set(key, { value: next, expiresAt });
+      return next;
+    }
+
+    if (existing) {
+      this.entries.delete(key);
+    }
+
+    if (ttlMs !== undefined && ttlMs <= 0) {
+      return delta;
+    }
+
+    if (this.entries.size >= this.maxEntries) {
+      this.evictExpired();
+      while (this.entries.size >= this.maxEntries) {
+        const oldestKey = this.entries.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.entries.delete(oldestKey);
+      }
+    }
+
+    const expiresAt =
+      ttlMs !== undefined && Number.isFinite(ttlMs) && ttlMs > 0
+        ? now + ttlMs
+        : undefined;
+    this.entries.set(key, { value: delta, expiresAt });
+    return delta;
   }
 
   private evictExpired(): void {
