@@ -1,6 +1,6 @@
 {
   "name": "modwire-cli",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "description": "Official CLI, TypeScript 7 OpenAPI analyzer, and code generator for Modwire",
   "license": "MIT",
   "author": "xmreur",
