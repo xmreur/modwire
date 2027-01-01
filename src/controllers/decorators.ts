@@ -1,5 +1,6 @@
 import { MetadataRegistry, type ParamKind } from "../core/metadata.ts";
 import type { Constructor, HttpMethod, StandardSchemaV1 } from "../core/types.ts";
+import type { SseOptions } from "../http/sse.ts";
 import {
   DEFAULT_UPLOAD_FIELD,
   type UploadedFileOptions,
@@ -27,6 +28,29 @@ export const Patch = createRouteDecorator("PATCH");
 export const Delete = createRouteDecorator("DELETE");
 export const Options = createRouteDecorator("OPTIONS");
 export const Head = createRouteDecorator("HEAD");
+
+/**
+ * Declares a `GET` Server-Sent Events (`text/event-stream`) route.
+ * Automatically streams returned `AsyncGenerator` / `AsyncIterable` values
+ * with heartbeat keep-alive and abort-signal cleanup.
+ */
+export function Sse(options?: SseOptions): MethodDecorator;
+export function Sse(path: string, options?: SseOptions): MethodDecorator;
+export function Sse(
+  pathOrOptions?: string | SseOptions,
+  options?: SseOptions,
+): MethodDecorator {
+  const path = typeof pathOrOptions === "string" ? pathOrOptions : "/";
+  const sseOptions: SseOptions =
+    typeof pathOrOptions === "string"
+      ? (options ?? {})
+      : (pathOrOptions ?? {});
+  return (target, propertyKey) => {
+    const ctor = target.constructor as Constructor;
+    MetadataRegistry.addRoute(ctor, propertyKey, "GET", path);
+    MetadataRegistry.setRouteSse(ctor, propertyKey, sseOptions);
+  };
+}
 
 export function HttpCode(statusCode: number): MethodDecorator {
   return (target, propertyKey) => {

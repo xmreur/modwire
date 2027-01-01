@@ -253,3 +253,67 @@ export class MediaController {
   - `415` (`UNSUPPORTED_MEDIA_TYPE`, `INVALID_FILE_TYPE`)
 - **Automatic body-limit ceiling**: Declaring `maxSize` or `maxTotalSize` automatically raises the route's bounded body ceiling above the 1 MiB default (while explicit `@BodyLimit(...)` remains the hard override).
 - **Companion `@Body()` fields**: When `@Body()` is combined with `@UploadedFile()` / `@UploadedFiles()`, it receives non-file text fields as a plain object (`Record<string, string | string[]>`), supporting Standard Schema validation (`@Body(MySchema)`) and OpenAPI field merging. Routes with only `@Body() form: FormData` still receive raw `FormData`.
+
+---
+
+## Server-Sent Events (`@Sse()` & `ctx.sse()`)
+
+Modwire supports typed `text/event-stream` responses with automatic heartbeat keep-alive (`15_000` ms default) and abort-signal cleanup across Bun, Node.js, Deno, and Edge runtimes.
+
+### Declarative `@Sse()` with Async Generators
+
+```ts
+import { Controller, Param, Sse, type SseEvent } from "modwire";
+
+@Controller("/jobs")
+export class JobsController {
+  @Sse("/:id/progress", { heartbeatMs: 15_000 })
+  async *watchProgress(
+    @Param("id") id: string,
+  ): AsyncGenerator<SseEvent<{ jobId: string; percent: number }>> {
+    try {
+      for (const percent of [25, 50, 75, 100]) {
+        yield { event: "progress", id: String(percent), data: { jobId: id, percent } };
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    } finally {
+      // Runs automatically when the generator completes OR the client disconnects
+    }
+  }
+}
+```
+
+### Imperative Push & `POST` SSE via `ctx.sse()`
+
+`ctx.sse()` works on any HTTP method (including `@Post()` for AI/LLM token streaming) and accepts either a push producer `(stream: SseStream<T>)` or an `AsyncIterable`:
+
+```ts
+import { Body, Controller, Ctx, Get, Post, RequestContext } from "modwire";
+
+@Controller("/live")
+export class LiveController {
+  @Get("/notifications")
+  subscribe(@Ctx() ctx: RequestContext) {
+    return ctx.sse<{ text: string }>(
+      (stream) => {
+        const timer = setInterval(() => {
+          stream.send({ event: "notice", data: { text: "ping" } });
+        }, 5_000);
+        // Clean up timer when stream.close() is called or client disconnects
+        return () => clearInterval(timer);
+      },
+      { heartbeatMs: 15_000, retry: 3_000 },
+    );
+  }
+
+  @Post("/chat")
+  chat(@Body() body: { prompt: string }, @Ctx() ctx: RequestContext) {
+    async function* tokens() {
+      for (const token of body.prompt.split(" ")) {
+        yield { event: "token", data: { token } };
+      }
+    }
+    return ctx.sse(tokens(), { heartbeatMs: false });
+  }
+}
+```

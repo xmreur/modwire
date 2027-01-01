@@ -8,7 +8,11 @@ import { acceptNodeWebSocket, writeHttpRejection } from "./ws-codec.ts";
 
 export type NodeServeOptions = ListenOptions;
 
-function toFetchRequest(req: IncomingMessage, baseOrigin: string): Request {
+function toFetchRequest(
+  req: IncomingMessage,
+  baseOrigin: string,
+  signal?: AbortSignal,
+): Request {
   const method = (req.method ?? "GET").toUpperCase();
   const url = new URL(req.url ?? "/", baseOrigin);
   const headers = new Headers();
@@ -30,6 +34,7 @@ function toFetchRequest(req: IncomingMessage, baseOrigin: string): Request {
   return new Request(url.toString(), {
     method,
     headers,
+    ...(signal ? { signal } : {}),
     ...(body ? { body, duplex: "half" } : {}),
   } as RequestInit);
 }
@@ -61,18 +66,30 @@ async function writeFetchResponse(
     return;
   }
 
+  res.flushHeaders();
+
   const reader = fetchRes.body.getReader();
+  const onClose = () => {
+    if (!res.writableEnded) {
+      void reader.cancel().catch(() => {});
+    }
+  };
+  res.once("close", onClose);
+
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done || res.destroyed || res.writableEnded) break;
       if (value) {
         res.write(value);
       }
     }
   } finally {
+    res.off("close", onClose);
     reader.releaseLock();
-    res.end();
+    if (!res.writableEnded) {
+      res.end();
+    }
   }
 }
 
@@ -92,8 +109,17 @@ export async function serve(
   let origin = `http://${hostname}:${requestedPort}`;
   const server = createServer((req, res) => {
     void (async () => {
+      const abortController = new AbortController();
+      const onAbort = () => {
+        if (!res.writableEnded && !abortController.signal.aborted) {
+          abortController.abort();
+        }
+      };
+      req.once("aborted", onAbort);
+      res.once("close", onAbort);
+
       try {
-        const fetchReq = toFetchRequest(req, origin);
+        const fetchReq = toFetchRequest(req, origin, abortController.signal);
         const fetchRes = await app.fetch(fetchReq, {
           remoteAddress: req.socket.remoteAddress,
         });
@@ -110,9 +136,12 @@ export async function serve(
               details: null,
             }),
           );
-        } else {
+        } else if (!res.writableEnded) {
           res.end();
         }
+      } finally {
+        req.off("aborted", onAbort);
+        res.off("close", onAbort);
       }
     })();
   });

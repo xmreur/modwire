@@ -2,6 +2,7 @@ import type { ProviderScope } from "../container/scopes.ts";
 import type { InjectionToken } from "../container/token.ts";
 import type { Provider } from "../container/provider.ts";
 import type { UploadedFileOptions, UploadedFilesOptions } from "../http/upload.ts";
+import type { SseOptions } from "../http/sse.ts";
 import type { MiddlewareInput } from "../middleware/middleware.ts";
 import type {
   RateLimitOverrideOptions,
@@ -33,6 +34,7 @@ export interface RouteMetadata {
   readonly headers: readonly [string, string][];
   readonly maxBodyBytes?: number;
   readonly rateLimit?: RateLimitRouteConfig;
+  readonly sse?: SseOptions;
 }
 
 export type ParamKind =
@@ -116,6 +118,7 @@ const routesStore = new WeakMap<
 >();
 const routeHttpCodeStore = new WeakMap<Constructor, Map<string | symbol, number>>();
 const routeBodyLimitStore = new WeakMap<Constructor, Map<string | symbol, number>>();
+const routeSseStore = new WeakMap<Constructor, Map<string | symbol, SseOptions>>();
 const controllerRateLimitStore = new WeakMap<Constructor, RateLimitOverrideOptions>();
 const controllerSkipRateLimitStore = new WeakMap<Constructor, boolean>();
 const routeRateLimitStore = new WeakMap<
@@ -241,6 +244,19 @@ export const MetadataRegistry = {
     map.set(handlerName, maxBodyBytes);
   },
 
+  setRouteSse(
+    target: Constructor,
+    handlerName: string | symbol,
+    options: SseOptions,
+  ): void {
+    let map = routeSseStore.get(target);
+    if (!map) {
+      map = new Map();
+      routeSseStore.set(target, map);
+    }
+    map.set(handlerName, options);
+  },
+
   setControllerRateLimit(
     target: Constructor,
     options: RateLimitOverrideOptions,
@@ -339,6 +355,7 @@ export const MetadataRegistry = {
     const statusMap = routeHttpCodeStore.get(target);
     const headersMap = routeHeadersStore.get(target);
     const bodyLimitMap = routeBodyLimitStore.get(target);
+    const sseMap = routeSseStore.get(target);
     const result: RouteMetadata[] = [];
     for (const route of map.values()) {
       result.push({
@@ -349,6 +366,7 @@ export const MetadataRegistry = {
         headers: headersMap?.get(route.handlerName) ?? [],
         maxBodyBytes: bodyLimitMap?.get(route.handlerName),
         rateLimit: this.getEffectiveRateLimit(target, route.handlerName),
+        sse: sseMap?.get(route.handlerName),
       });
     }
     return result;

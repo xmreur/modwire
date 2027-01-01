@@ -792,4 +792,89 @@ export class AppModule {}
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("extracts @Sse() routes as GET text/event-stream with unwrapped event schemas and zero dynamic-response warnings", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-sse-oa-"));
+    try {
+      const srcImport = path.resolve(import.meta.dir, "../../src/index.ts");
+      const appFile = path.join(tmpDir, "main.ts");
+
+      await writeFile(
+        appFile,
+        `import {
+  Controller,
+  Ctx,
+  Module,
+  RequestContext,
+  Sse,
+  type SseEvent,
+} from "${srcImport}";
+
+interface JobProgress {
+  percent: number;
+  status: "running" | "done";
+}
+
+@Controller("/jobs")
+class JobsController {
+  @Sse("/:id/progress")
+  async *progress(): AsyncGenerator<SseEvent<JobProgress>> {
+    yield { event: "progress", data: { percent: 100, status: "done" } };
+  }
+
+  @Sse("/live")
+  live(@Ctx() ctx: RequestContext): Response {
+    return ctx.sse((stream) => {
+      stream.send({ data: "ok" });
+      stream.close();
+    });
+  }
+}
+
+@Module({ controllers: [JobsController] })
+export class AppModule {}
+`,
+        "utf8",
+      );
+
+      const metadata = await analyzer.analyze({
+        cwd: tmpDir,
+        rootFiles: [appFile],
+        tsconfigPath: path.resolve(import.meta.dir, "../../tsconfig.json"),
+      });
+
+      expect(
+        metadata.diagnostics.filter((d) => d.code === "MODWIRE_DYNAMIC_RESPONSE"),
+      ).toHaveLength(0);
+
+      const doc = generateOpenApiDocument(metadata, {
+        title: "SSE API",
+        version: "1.0.0",
+      });
+
+      const progressOp = doc.paths["/jobs/{id}/progress"]?.get;
+      expect(progressOp).toBeDefined();
+      const progressStream =
+        progressOp?.responses["200"]?.content?.["text/event-stream"];
+      expect(progressStream).toBeDefined();
+      expect(progressStream?.schema).toMatchObject({
+        type: "object",
+        properties: {
+          data: { $ref: "#/components/schemas/JobProgress" },
+        },
+        required: ["data"],
+      });
+
+      const liveOp = doc.paths["/jobs/live"]?.get;
+      expect(liveOp).toBeDefined();
+      expect(liveOp?.responses["200"]?.content?.["text/event-stream"]).toEqual({
+        schema: {
+          type: "string",
+          description: "Server-Sent Events stream",
+        },
+      });
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

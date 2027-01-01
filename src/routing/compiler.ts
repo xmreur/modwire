@@ -7,6 +7,7 @@ import type {
   Middleware,
   RouteInfo,
 } from "../core/types.ts";
+import type { SseOptions } from "../http/sse.ts";
 import { computeUploadBodyLimit } from "../http/upload.ts";
 import { isMiddlewareClass } from "../middleware/middleware.ts";
 import type {
@@ -56,6 +57,7 @@ export interface CompiledRoute {
   readonly maxBodyBytes?: number;
   readonly uploadMaxBodyBytes?: number;
   readonly rateLimit?: RateLimitRouteConfig;
+  readonly sse?: SseOptions;
 }
 
 export interface CompiledRouteTable {
@@ -141,6 +143,7 @@ export class RouteCompiler {
           maxBodyBytes: routeMeta.maxBodyBytes,
           uploadMaxBodyBytes: computeUploadBodyLimit(params),
           rateLimit: routeMeta.rateLimit,
+          sse: routeMeta.sse,
         };
 
         let tree = trees.get(routeMeta.method);
