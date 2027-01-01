@@ -1,6 +1,7 @@
 import type { ProviderScope } from "../container/scopes.ts";
 import type { InjectionToken } from "../container/token.ts";
 import type { Provider } from "../container/provider.ts";
+import type { UploadedFileOptions, UploadedFilesOptions } from "../http/upload.ts";
 import type { MiddlewareInput } from "../middleware/middleware.ts";
 import type {
   RateLimitOverrideOptions,
@@ -41,13 +42,16 @@ export type ParamKind =
   | "headers"
   | "cookies"
   | "context"
-  | "request";
+  | "request"
+  | "uploadedFile"
+  | "uploadedFiles";
 
 export interface ParamMetadata {
   readonly index: number;
   readonly kind: ParamKind;
   readonly key?: string;
   readonly schema?: StandardSchemaV1;
+  readonly uploadOptions?: UploadedFileOptions | UploadedFilesOptions;
 }
 
 export interface InjectableMetadata {

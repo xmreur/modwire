@@ -59,7 +59,20 @@ export function collectAutomaticErrorResponses(
     byStatus.set(404, "Resource not found");
   }
 
-  // 4. Always document 500 Internal Server Error fallback
+  // 4. Automatic 413 & 415 for multipart/form-data file upload endpoints
+  if (route.body?.contentType === "multipart/form-data") {
+    if (!byStatus.has(413)) {
+      byStatus.set(413, "Payload or uploaded file exceeds size limit");
+    }
+    if (!byStatus.has(415)) {
+      byStatus.set(
+        415,
+        "Unsupported media type (expected multipart/form-data or disallowed file MIME type)",
+      );
+    }
+  }
+
+  // 5. Always document 500 Internal Server Error fallback
   if (!byStatus.has(500)) {
     byStatus.set(500, "Internal server error");
   }

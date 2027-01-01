@@ -176,6 +176,16 @@ export class PayloadTooLargeError extends HttpError {
   }
 }
 
+export class UnsupportedMediaTypeError extends HttpError {
+  constructor(
+    message = "Unsupported media type",
+    details: unknown = null,
+    code = "UNSUPPORTED_MEDIA_TYPE",
+  ) {
+    super(415, code, message, { details });
+  }
+}
+
 export class UnprocessableEntityError extends HttpError {
   constructor(
     message = "Unprocessable entity",

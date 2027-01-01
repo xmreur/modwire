@@ -141,7 +141,8 @@ export class TypeToSchemaConverter {
       symName === "ReadableStream" ||
       symName === "Uint8Array" ||
       symName === "ArrayBuffer" ||
-      symName === "Blob"
+      symName === "Blob" ||
+      symName === "File"
     ) {
       return { type: "string", format: "binary" };
     }

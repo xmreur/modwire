@@ -1,6 +1,15 @@
 import { Container, RequestContainer } from "../container/container.ts";
 import type { InjectionToken } from "../container/token.ts";
+import { DEFAULT_MAX_BODY_BYTES } from "../http/body.ts";
 import { normalizeResponse } from "../http/response.ts";
+import {
+  extractMultipartFields,
+  extractUploadedFile,
+  extractUploadedFiles,
+  isMultipartContentType,
+  type UploadedFileOptions,
+  type UploadedFilesOptions,
+} from "../http/upload.ts";
 import {
   formatRequestLog,
   isDevMode,
@@ -52,6 +61,7 @@ import {
   MethodNotAllowedError,
   ModwireError,
   NotFoundError,
+  UnsupportedMediaTypeError,
 } from "./errors.ts";
 import { autoLoadMetadata } from "./metadata-loader.ts";
 import { MetadataRegistry, type ParamMetadata } from "./metadata.ts";
@@ -88,6 +98,59 @@ async function extractHandlerArgs(
   const args: unknown[] = new Array(maxIndex + 1);
   const routeMeta = options?.routeMeta;
 
+  const hasUploadParams = params.some(
+    (p) => p.kind === "uploadedFile" || p.kind === "uploadedFiles",
+  );
+  const hasRequiredUpload = params.some((p) => {
+    if (p.kind === "uploadedFile") {
+      const opts = p.uploadOptions as UploadedFileOptions | undefined;
+      return opts?.required ?? true;
+    }
+    if (p.kind === "uploadedFiles") {
+      const opts = p.uploadOptions as UploadedFilesOptions | undefined;
+      if (opts?.required !== undefined) return opts.required;
+      return opts?.minCount !== undefined ? opts.minCount > 0 : true;
+    }
+    return false;
+  });
+
+  let cachedFormData: FormData | undefined;
+  let formDataResolved = false;
+
+  const resolveMultipartFormData = async (): Promise<FormData | undefined> => {
+    if (formDataResolved) return cachedFormData;
+    formDataResolved = true;
+
+    const contentType = ctx.headers.get("content-type");
+    if (!isMultipartContentType(contentType)) {
+      if (hasRequiredUpload || (contentType !== null && contentType.trim() !== "")) {
+        throw new UnsupportedMediaTypeError(
+          'Expected "multipart/form-data" request for file upload endpoint',
+          { contentType: contentType ?? null },
+          "UNSUPPORTED_MEDIA_TYPE",
+        );
+      }
+      cachedFormData = undefined;
+      return undefined;
+    }
+
+    const parsed = await ctx.body();
+    cachedFormData = parsed instanceof FormData ? parsed : undefined;
+    return cachedFormData;
+  };
+
+  const uploadFieldNames = hasUploadParams
+    ? new Set(
+        params
+          .filter(
+            (p) =>
+              (p.kind === "uploadedFile" || p.kind === "uploadedFiles") &&
+              p.key !== undefined,
+          )
+          .map((p) => p.key!),
+      )
+    : undefined;
+
   for (const param of params) {
     let value: unknown;
     switch (param.kind) {
@@ -97,9 +160,31 @@ async function extractHandlerArgs(
       case "query":
         value = param.key ? ctx.getQuery(param.key) : ctx.queryObject();
         break;
-      case "body":
-        value = await ctx.body();
+      case "body": {
+        if (hasUploadParams) {
+          const formData = await resolveMultipartFormData();
+          value = formData ? extractMultipartFields(formData) : undefined;
+        } else {
+          value = await ctx.body();
+        }
         break;
+      }
+      case "uploadedFile": {
+        const formData = await resolveMultipartFormData();
+        value = extractUploadedFile(
+          formData,
+          param.uploadOptions as UploadedFileOptions | undefined,
+        );
+        break;
+      }
+      case "uploadedFiles": {
+        const formData = await resolveMultipartFormData();
+        value = extractUploadedFiles(
+          formData,
+          param.uploadOptions as UploadedFilesOptions | undefined,
+        );
+        break;
+      }
       case "headers":
         if (param.key) {
           value = ctx.headers.get(param.key) ?? undefined;
@@ -128,19 +213,70 @@ async function extractHandlerArgs(
       value = await validateWithSchema(param.schema, value, label);
     } else if (routeMeta) {
       if (param.kind === "body" && options?.autoValidate && routeMeta.body) {
-        if (value === undefined && routeMeta.body.required) {
-          throw new BadRequestError(
-            "Request body is required",
-            { source: "body" },
-            "MISSING_BODY",
+        if (
+          hasUploadParams &&
+          routeMeta.body.contentType === "multipart/form-data" &&
+          routeMeta.body.schema.properties
+        ) {
+          const fieldProps: Record<string, JsonSchema> = {};
+          for (const [k, propSchema] of Object.entries(
+            routeMeta.body.schema.properties,
+          )) {
+            if (uploadFieldNames?.has(k)) continue;
+            if (
+              propSchema.format === "binary" ||
+              (propSchema.type === "array" &&
+                propSchema.items?.format === "binary")
+            ) {
+              continue;
+            }
+            fieldProps[k] = propSchema;
+          }
+          const fieldRequired = (routeMeta.body.schema.required ?? []).filter(
+            (k) => k in fieldProps,
           );
-        }
-        if (value !== undefined) {
-          const validator = createJsonSchemaValidator(
-            routeMeta.body.schema,
-            options.schemas,
-          );
-          value = await validateWithSchema(validator, value, "body");
+          const fieldsSchema: JsonSchema = {
+            type: "object",
+            properties: fieldProps,
+            ...(fieldRequired.length > 0 ? { required: fieldRequired } : {}),
+          };
+          if (value === undefined && fieldRequired.length > 0) {
+            throw new BadRequestError(
+              "Request body is required",
+              { source: "body" },
+              "MISSING_BODY",
+            );
+          }
+          if (value !== undefined && typeof value === "object") {
+            const obj = value as Record<string, unknown>;
+            if (options?.autoCoerce) {
+              for (const [k, propSchema] of Object.entries(fieldProps)) {
+                if (obj[k] !== undefined) {
+                  obj[k] = coerceParamValue(obj[k], propSchema, `body "${k}"`);
+                }
+              }
+            }
+            const validator = createJsonSchemaValidator(
+              fieldsSchema,
+              options.schemas,
+            );
+            value = await validateWithSchema(validator, obj, "body");
+          }
+        } else {
+          if (value === undefined && routeMeta.body.required) {
+            throw new BadRequestError(
+              "Request body is required",
+              { source: "body" },
+              "MISSING_BODY",
+            );
+          }
+          if (value !== undefined) {
+            const validator = createJsonSchemaValidator(
+              routeMeta.body.schema,
+              options.schemas,
+            );
+            value = await validateWithSchema(validator, value, "body");
+          }
         }
       } else if (
         param.kind === "param" ||
@@ -851,7 +987,15 @@ export class App {
       config: this.config,
       container,
       ownerModule: route.ownerModule,
-      maxBodyBytes: route.maxBodyBytes ?? this.maxBodyBytes,
+      maxBodyBytes:
+        route.maxBodyBytes !== undefined
+          ? route.maxBodyBytes
+          : route.uploadMaxBodyBytes !== undefined
+            ? Math.max(
+                this.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES,
+                route.uploadMaxBodyBytes,
+              )
+            : this.maxBodyBytes,
       requestContainer,
       createRequestContainer: () => new RequestContainer(),
     });

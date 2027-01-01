@@ -54,10 +54,15 @@ export interface ExtractedParamMetadata {
   readonly description?: string;
 }
 
+export interface OpenApiEncoding {
+  readonly contentType?: string;
+}
+
 export interface ExtractedBodyMetadata {
   readonly required: boolean;
   readonly contentType: string;
   readonly schema: JsonSchema;
+  readonly encoding?: Record<string, OpenApiEncoding>;
   readonly description?: string;
 }
 

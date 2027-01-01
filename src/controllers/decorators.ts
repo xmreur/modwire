@@ -1,5 +1,10 @@
 import { MetadataRegistry, type ParamKind } from "../core/metadata.ts";
 import type { Constructor, HttpMethod, StandardSchemaV1 } from "../core/types.ts";
+import {
+  DEFAULT_UPLOAD_FIELD,
+  type UploadedFileOptions,
+  type UploadedFilesOptions,
+} from "../http/upload.ts";
 import type { RateLimitOverrideOptions } from "../security/rate-limit.ts";
 
 function createRouteDecorator(method: HttpMethod) {
@@ -104,6 +109,7 @@ function createParamDecorator(
   kind: ParamKind,
   key?: string,
   schema?: StandardSchemaV1,
+  uploadOptions?: UploadedFileOptions | UploadedFilesOptions,
 ): ParameterDecorator {
   return (target, propertyKey, parameterIndex) => {
     if (propertyKey === undefined) {
@@ -114,6 +120,7 @@ function createParamDecorator(
       kind,
       key,
       schema,
+      ...(uploadOptions ? { uploadOptions } : {}),
     });
   };
 }
@@ -185,4 +192,49 @@ export function Ctx(): ParameterDecorator {
 
 export function Req(): ParameterDecorator {
   return createParamDecorator("request");
+}
+
+/**
+ * Extracts and validates a single uploaded Web `File` from a `multipart/form-data` request.
+ */
+export function UploadedFile(options?: UploadedFileOptions): ParameterDecorator;
+export function UploadedFile(
+  field: string,
+  options?: Omit<UploadedFileOptions, "field">,
+): ParameterDecorator;
+export function UploadedFile(
+  fieldOrOptions?: string | UploadedFileOptions,
+  options?: Omit<UploadedFileOptions, "field">,
+): ParameterDecorator {
+  const resolved: UploadedFileOptions =
+    typeof fieldOrOptions === "string"
+      ? { ...options, field: fieldOrOptions }
+      : { ...fieldOrOptions };
+  const field = resolved.field ?? DEFAULT_UPLOAD_FIELD;
+  return createParamDecorator("uploadedFile", field, undefined, {
+    ...resolved,
+    field,
+  });
+}
+
+/**
+ * Extracts and validates multiple uploaded Web `File` instances from a `multipart/form-data` request.
+ * Omit `field` to collect uploaded files across all multipart fields.
+ */
+export function UploadedFiles(
+  options?: UploadedFilesOptions,
+): ParameterDecorator;
+export function UploadedFiles(
+  field: string,
+  options?: Omit<UploadedFilesOptions, "field">,
+): ParameterDecorator;
+export function UploadedFiles(
+  fieldOrOptions?: string | UploadedFilesOptions,
+  options?: Omit<UploadedFilesOptions, "field">,
+): ParameterDecorator {
+  const resolved: UploadedFilesOptions =
+    typeof fieldOrOptions === "string"
+      ? { ...options, field: fieldOrOptions }
+      : { ...fieldOrOptions };
+  return createParamDecorator("uploadedFiles", resolved.field, undefined, resolved);
 }

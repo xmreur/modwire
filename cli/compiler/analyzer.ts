@@ -62,6 +62,7 @@ import type {
   ExtractedResponseMetadata,
   ExtractedRouteMetadata,
   HttpMethod,
+  JsonSchema,
   OpenApiSecurityScheme,
 } from "modwire";
 import { TypeToSchemaConverter } from "./type-converter.ts";
@@ -147,6 +148,7 @@ const KNOWN_HTTP_ERRORS: Record<string, { status: number; code: string }> = {
   MethodNotAllowedError: { status: 405, code: "METHOD_NOT_ALLOWED" },
   ConflictError: { status: 409, code: "CONFLICT" },
   PayloadTooLargeError: { status: 413, code: "PAYLOAD_TOO_LARGE" },
+  UnsupportedMediaTypeError: { status: 415, code: "UNSUPPORTED_MEDIA_TYPE" },
   UnprocessableEntityError: { status: 422, code: "UNPROCESSABLE_ENTITY" },
   TooManyRequestsError: { status: 429, code: "TOO_MANY_REQUESTS" },
   InternalServerError: { status: 500, code: "INTERNAL_SERVER_ERROR" },
@@ -242,6 +244,64 @@ function extractIdentifierArray(expr: Expression | undefined): string[] {
 function extractExpressionArray(expr: Expression | undefined): Expression[] {
   if (!expr || !isArrayLiteralExpression(expr)) return [];
   return [...expr.elements];
+}
+
+function extractStringLiteralArray(
+  expr: Expression | undefined,
+): string[] | undefined {
+  if (!expr || !isArrayLiteralExpression(expr)) return undefined;
+  const result: string[] = [];
+  for (const el of expr.elements) {
+    const val = getStringLiteralValue(el);
+    if (val !== undefined) {
+      result.push(val);
+    }
+  }
+  return result;
+}
+
+function evaluateNumericExpression(expr: Expression | undefined): number | undefined {
+  if (!expr) return undefined;
+  if (isNumericLiteral(expr)) {
+    return Number(expr.text);
+  }
+  if (isIdentifier(expr) && expr.text === "Infinity") {
+    return Infinity;
+  }
+  if (expr.kind === SyntaxKind.ParenthesizedExpression) {
+    return evaluateNumericExpression(
+      (expr as unknown as { expression: Expression }).expression,
+    );
+  }
+  if (isBinaryExpression(expr)) {
+    const left = evaluateNumericExpression(expr.left);
+    const right = evaluateNumericExpression(expr.right);
+    if (left === undefined || right === undefined) return undefined;
+    switch (expr.operatorToken.kind) {
+      case SyntaxKind.PlusToken:
+        return left + right;
+      case SyntaxKind.MinusToken:
+        return left - right;
+      case SyntaxKind.AsteriskToken:
+        return left * right;
+      case SyntaxKind.SlashToken:
+        return right === 0 ? undefined : left / right;
+      default:
+        return undefined;
+    }
+  }
+  return undefined;
+}
+
+interface ExtractedUploadField {
+  readonly field: string;
+  readonly multiple: boolean;
+  readonly required: boolean;
+  readonly maxSize?: number;
+  readonly maxTotalSize?: number;
+  readonly minCount?: number;
+  readonly maxCount?: number;
+  readonly allowedMimeTypes?: readonly string[];
 }
 
 function walkNodes(node: Node, visit: (n: Node) => void): void {
@@ -1236,6 +1296,7 @@ export class ProjectAnalyzer {
       // Extract parameters & request body
       const params: ExtractedParamMetadata[] = [];
       let body: ExtractedBodyMetadata | undefined;
+      const uploadFields: ExtractedUploadField[] = [];
 
       for (let i = 0; i < member.parameters.length; i++) {
         const param = member.parameters[i]!;
@@ -1250,9 +1311,100 @@ export class ProjectAnalyzer {
         if (!extractedParam) continue;
         if (extractedParam.kind === "body") {
           body = extractedParam.body;
+        } else if (extractedParam.kind === "upload") {
+          uploadFields.push(extractedParam.upload);
         } else {
           params.push(...extractedParam.params);
         }
+      }
+
+      // Merge @UploadedFile() / @UploadedFiles() (and any companion @Body()) into multipart/form-data
+      if (uploadFields.length > 0) {
+        const properties: Record<string, JsonSchema> = {};
+        const required: string[] = [];
+        const encoding: Record<string, { readonly contentType?: string }> = {};
+
+        if (body) {
+          const refPrefix = "#/components/schemas/";
+          const resolvedBody = body.schema.$ref?.startsWith(refPrefix)
+            ? converter.schemas[body.schema.$ref.slice(refPrefix.length)]
+            : body.schema;
+          if (resolvedBody?.properties) {
+            for (const [propName, propSchema] of Object.entries(
+              resolvedBody.properties,
+            )) {
+              properties[propName] = propSchema;
+            }
+            for (const reqKey of resolvedBody.required ?? []) {
+              if (!required.includes(reqKey)) {
+                required.push(reqKey);
+              }
+            }
+          }
+        }
+
+        for (const upload of uploadFields) {
+          const descParts: string[] = [];
+          if (
+            upload.maxSize !== undefined &&
+            Number.isFinite(upload.maxSize)
+          ) {
+            descParts.push(`Max size: ${upload.maxSize} bytes`);
+          }
+          if (
+            upload.maxTotalSize !== undefined &&
+            Number.isFinite(upload.maxTotalSize)
+          ) {
+            descParts.push(`Max total size: ${upload.maxTotalSize} bytes`);
+          }
+          if (upload.allowedMimeTypes && upload.allowedMimeTypes.length > 0) {
+            descParts.push(
+              `Allowed MIME types: ${upload.allowedMimeTypes.join(", ")}`,
+            );
+            encoding[upload.field] = {
+              contentType: upload.allowedMimeTypes.join(", "),
+            };
+          }
+          const desc = descParts.length > 0 ? descParts.join(". ") : undefined;
+
+          if (upload.multiple) {
+            properties[upload.field] = {
+              type: "array",
+              items: { type: "string", format: "binary" },
+              ...(upload.minCount !== undefined
+                ? { minItems: upload.minCount }
+                : {}),
+              ...(upload.maxCount !== undefined
+                ? { maxItems: upload.maxCount }
+                : {}),
+              ...(desc ? { description: desc } : {}),
+            };
+          } else {
+            properties[upload.field] = {
+              type: "string",
+              format: "binary",
+              ...(desc ? { description: desc } : {}),
+            };
+          }
+
+          if (upload.required && !required.includes(upload.field)) {
+            required.push(upload.field);
+          }
+        }
+
+        const multipartBody: ExtractedBodyMetadata & {
+          readonly encoding?: Record<string, { readonly contentType?: string }>;
+        } = {
+          required: required.length > 0,
+          contentType: "multipart/form-data",
+          schema: {
+            type: "object",
+            properties,
+            ...(required.length > 0 ? { required } : {}),
+          },
+          ...(Object.keys(encoding).length > 0 ? { encoding } : {}),
+        };
+        body = multipartBody;
       }
 
       // Extract return type (unwrapping Promise<T>)
@@ -1337,6 +1489,7 @@ export class ProjectAnalyzer {
   ): Promise<
     | { kind: "params"; params: ExtractedParamMetadata[] }
     | { kind: "body"; body: ExtractedBodyMetadata }
+    | { kind: "upload"; upload: ExtractedUploadField }
     | null
   > {
     const decorators = getDecorators(param);
@@ -1349,6 +1502,74 @@ export class ProjectAnalyzer {
         (await checker.isOptionalParameter(param)) ||
         param.initializer !== undefined;
       const paramType = await checker.getTypeAtLocation(param);
+
+      if (info.name === "UploadedFile" || info.name === "UploadedFiles") {
+        const multiple = info.name === "UploadedFiles";
+        const arg0 = info.call.arguments[0];
+        const arg1 = info.call.arguments[1];
+        const explicitField = getStringLiteralValue(arg0);
+        const optsExpr =
+          explicitField !== undefined
+            ? arg1
+            : arg0 && isObjectLiteralExpression(arg0)
+              ? arg0
+              : undefined;
+
+        let field = explicitField;
+        let maxSize: number | undefined;
+        let maxTotalSize: number | undefined;
+        let minCount: number | undefined;
+        let maxCount: number | undefined;
+        let allowedMimeTypes: string[] | undefined;
+        let explicitRequired: boolean | undefined;
+
+        if (optsExpr && isObjectLiteralExpression(optsExpr)) {
+          field ??= getStringLiteralValue(getObjectProperty(optsExpr, "field"));
+          maxSize = evaluateNumericExpression(
+            getObjectProperty(optsExpr, "maxSize"),
+          );
+          maxTotalSize = evaluateNumericExpression(
+            getObjectProperty(optsExpr, "maxTotalSize"),
+          );
+          minCount = evaluateNumericExpression(
+            getObjectProperty(optsExpr, "minCount"),
+          );
+          maxCount = evaluateNumericExpression(
+            getObjectProperty(optsExpr, "maxCount"),
+          );
+          allowedMimeTypes = extractStringLiteralArray(
+            getObjectProperty(optsExpr, "allowedMimeTypes"),
+          );
+          const reqExpr = getObjectProperty(optsExpr, "required");
+          if (reqExpr?.kind === SyntaxKind.TrueKeyword) {
+            explicitRequired = true;
+          } else if (reqExpr?.kind === SyntaxKind.FalseKeyword) {
+            explicitRequired = false;
+          }
+        }
+
+        const resolvedField = field ?? (multiple ? "files" : "file");
+        const resolvedRequired =
+          explicitRequired !== undefined
+            ? explicitRequired
+            : multiple && minCount !== undefined
+              ? minCount > 0
+              : !isOptional;
+
+        return {
+          kind: "upload",
+          upload: {
+            field: resolvedField,
+            multiple,
+            required: resolvedRequired,
+            ...(maxSize !== undefined ? { maxSize } : {}),
+            ...(maxTotalSize !== undefined ? { maxTotalSize } : {}),
+            ...(minCount !== undefined ? { minCount } : {}),
+            ...(maxCount !== undefined ? { maxCount } : {}),
+            ...(allowedMimeTypes ? { allowedMimeTypes } : {}),
+          },
+        };
+      }
 
       if (info.name === "Body") {
         let schema = await converter.convert(paramType, {

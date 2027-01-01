@@ -136,7 +136,15 @@ export async function parseRequestBody(
     const boundedResponse = new Response(bytes, {
       headers: { "content-type": request.headers.get("content-type") ?? "" },
     });
-    return boundedResponse.formData();
+    try {
+      return await boundedResponse.formData();
+    } catch (err) {
+      throw new BadRequestError(
+        "Invalid multipart/form-data request body",
+        { reason: err instanceof Error ? err.message : String(err) },
+        "INVALID_MULTIPART",
+      );
+    }
   }
 
   if (mime.startsWith("text/")) {
