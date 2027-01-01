@@ -103,6 +103,7 @@ const PROTECTED_CONTEXT_KEYS: ReadonlySet<string> = new Set([
   "json",
   "text",
   "empty",
+  "sse",
   "container",
   "ownerModule",
   "maxBodyBytes",
@@ -1212,6 +1213,7 @@ export class ProjectAnalyzer {
 
       let httpMethod: HttpMethod | undefined;
       let routePath = "/";
+      let isSseRoute = false;
       let explicitStatus: number | undefined;
       let opSummary: string | undefined;
       let opDescription: string | undefined;
@@ -1228,6 +1230,10 @@ export class ProjectAnalyzer {
 
         if (info.name in HTTP_DECORATOR_MAP) {
           httpMethod = HTTP_DECORATOR_MAP[info.name];
+          routePath = getStringLiteralValue(info.call.arguments[0]) ?? "/";
+        } else if (info.name === "Sse") {
+          httpMethod = "GET";
+          isSseRoute = true;
           routePath = getStringLiteralValue(info.call.arguments[0]) ?? "/";
         } else if (info.name === "UseMiddleware") {
           routeMiddleware.push(...info.call.arguments);
@@ -1419,7 +1425,42 @@ export class ProjectAnalyzer {
       );
 
       if (!hasSuccessOverride) {
-        if (isVoidOrUndefinedType(awaitedType.flags)) {
+        if (isSseRoute) {
+          const returnSym = await awaitedType.getSymbol();
+          const returnSymName = returnSym?.name;
+          let sseSchema: JsonSchema = {
+            type: "string",
+            description: "Server-Sent Events stream",
+          };
+          if (
+            (returnSymName === "AsyncGenerator" ||
+              returnSymName === "AsyncIterable" ||
+              returnSymName === "AsyncIterableIterator") &&
+            awaitedType.isTypeReference()
+          ) {
+            const typeArgs = await checker.getTypeArguments(awaitedType);
+            if (typeArgs[0]) {
+              sseSchema = await converter.convert(typeArgs[0], {
+                file: ctrl.file,
+                locationLabel: `${locationPrefix} SSE event type`,
+              });
+            }
+          } else if (
+            returnSymName !== "Response" &&
+            !isVoidOrUndefinedType(awaitedType.flags)
+          ) {
+            sseSchema = await converter.convert(awaitedType, {
+              file: ctrl.file,
+              locationLabel: `${locationPrefix} SSE return type`,
+            });
+          }
+          responses.push({
+            status: explicitStatus ?? 200,
+            description: "Server-Sent Events stream",
+            contentType: "text/event-stream",
+            schema: sseSchema,
+          });
+        } else if (isVoidOrUndefinedType(awaitedType.flags)) {
           responses.push({
             status: explicitStatus ?? 204,
             description: "No content",

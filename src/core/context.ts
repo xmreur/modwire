@@ -6,6 +6,12 @@ import {
   serializeCookie,
   type CookieOptions,
 } from "../http/cookies.ts";
+import {
+  createSseResponse,
+  type SseEvent,
+  type SseOptions,
+  type SseProducer,
+} from "../http/sse.ts";
 import type { RateLimitRouteConfig } from "../security/rate-limit.ts";
 import { ModwireError } from "./errors.ts";
 import type { Constructor, HttpMethod } from "./types.ts";
@@ -46,6 +52,7 @@ export type ProtectedContextKey =
   | "json"
   | "text"
   | "empty"
+  | "sse"
   | "__proto__"
   | "constructor"
   | "prototype";
@@ -80,6 +87,7 @@ export const PROTECTED_CONTEXT_KEYS: ReadonlySet<string> = new Set<string>([
   "json",
   "text",
   "empty",
+  "sse",
   "container",
   "ownerModule",
   "maxBodyBytes",
@@ -363,5 +371,20 @@ export class RequestContext {
 
   empty(status = 204): Response {
     return new Response(null, { status });
+  }
+
+  /**
+   * Creates a typed Server-Sent Events (`text/event-stream`) streaming `Response`
+   * with heartbeat keep-alive and automatic abort-signal cleanup.
+   */
+  sse<T = unknown>(
+    source: SseProducer<T> | AsyncIterable<SseEvent<T> | T>,
+    options?: SseOptions,
+  ): Response {
+    return createSseResponse(source, {
+      ...options,
+      status: options?.status ?? this._statusCode ?? 200,
+      request: this.request,
+    });
   }
 }

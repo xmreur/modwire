@@ -1,5 +1,6 @@
 import type { RequestContext } from "../core/context.ts";
 import type { CompiledRoute } from "../routing/compiler.ts";
+import { createSseResponse, isAsyncIterable } from "./sse.ts";
 
 function applyHeaders(
   target: Headers,
@@ -52,6 +53,42 @@ export function normalizeResponse(
     return new Response(isHeadRequest ? null : result.body, {
       status: result.status,
       statusText: result.statusText,
+      headers: mergedHeaders,
+    });
+  }
+
+  // 1b. Declarative @Sse() route returning an AsyncIterable / AsyncGenerator
+  if (route.sse && isAsyncIterable(result)) {
+    if (isHeadRequest) {
+      const headHeaders = new Headers(route.sse.headers);
+      if (!headHeaders.has("content-type")) {
+        headHeaders.set("content-type", "text/event-stream; charset=utf-8");
+      }
+      if (!headHeaders.has("cache-control")) {
+        headHeaders.set("cache-control", "no-cache, no-transform");
+      }
+      applyHeaders(headHeaders, route.defaultHeaders, ctx, false);
+      return new Response(null, {
+        status: explicitStatus ?? route.sse.status ?? 200,
+        headers: headHeaders,
+      });
+    }
+
+    const sseRes = createSseResponse(result, {
+      ...route.sse,
+      status: explicitStatus ?? route.sse.status ?? 200,
+      request: ctx.request,
+    });
+    const hasExtraHeaders =
+      route.defaultHeaders.length > 0 || ctx.getResponseHeaders() !== undefined;
+    if (!hasExtraHeaders) {
+      return sseRes;
+    }
+    const mergedHeaders = new Headers(sseRes.headers);
+    applyHeaders(mergedHeaders, route.defaultHeaders, ctx, false);
+    return new Response(sseRes.body, {
+      status: sseRes.status,
+      statusText: sseRes.statusText,
       headers: mergedHeaders,
     });
   }

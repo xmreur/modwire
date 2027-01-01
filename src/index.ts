@@ -42,6 +42,7 @@ export {
   RateLimit,
   Req,
   SkipRateLimit,
+  Sse,
   UploadedFile,
   UploadedFiles,
 } from "./controllers/decorators.ts";
@@ -78,6 +79,17 @@ export {
   type ParseBodyOptions,
 } from "./http/body.ts";
 export type { CookieOptions } from "./http/cookies.ts";
+export {
+  DEFAULT_SSE_HEARTBEAT_COMMENT,
+  DEFAULT_SSE_HEARTBEAT_MS,
+  formatSseComment,
+  formatSseEvent,
+  type SseCleanup,
+  type SseEvent,
+  type SseOptions,
+  type SseProducer,
+  type SseStream,
+} from "./http/sse.ts";
 export {
   DEFAULT_UPLOAD_FIELD,
   type UploadedFileOptions,
