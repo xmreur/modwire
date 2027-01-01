@@ -98,7 +98,9 @@ Additional built-in HTTP behaviors:
 | --- | --- | --- |
 | `@Param("id", schema?)` | Path parameter (`@Param()` returns full params object) | Yes |
 | `@Query("page", schema?)` | Query param (`@Query()` returns full query object) | Yes |
-| `@Body(schema?)` | Lazily parsed request body | Yes |
+| `@Body(schema?)` | Lazily parsed request body (extracts non-file text fields when combined with `@UploadedFile()`/`@UploadedFiles()`) | Yes |
+| `@UploadedFile(field?, options?)` | Validated Web `File` from `multipart/form-data` (default field `"file"`) | — |
+| `@UploadedFiles(field?, options?)` | Validated `File[]` from `multipart/form-data` (omit field to collect all files) | — |
 | `@Headers("x-api-key")` | Request header (`@Headers()` returns all headers) | Yes |
 | `@Cookies("session")` | Parsed cookie value (`@Cookies()` returns all cookies) | Yes |
 | `@Ctx()` | Full `RequestContext` instance | — |
@@ -199,3 +201,55 @@ export class UploadsController {
   }
 }
 ```
+
+---
+
+## File Upload Decorators (`@UploadedFile()` / `@UploadedFiles()`)
+
+Use `@UploadedFile()` and `@UploadedFiles()` for typed `multipart/form-data` uploads with per-route size, MIME, and file-count validation. Both decorators inject native Web Fetch `File` / `File[]` objects and automatically generate OpenAPI 3.1 `multipart/form-data` (`format: binary`) schemas with `encoding.<field>.contentType` and `400`/`413`/`415` error responses.
+
+```ts
+import { Body, Controller, Post, UploadedFile, UploadedFiles } from "modwire";
+
+@Controller("/media")
+export class MediaController {
+  @Post("/avatar")
+  async uploadAvatar(
+    @UploadedFile("avatar", {
+      maxSize: 5 * 1024 * 1024, // 5 MiB (auto-raises route body ceiling)
+      allowedMimeTypes: ["image/png", "image/jpeg", "image/webp"],
+    })
+    avatar: File,
+    @UploadedFile("banner", { required: false }) banner?: File,
+    @Body() fields?: { displayName: string; bio?: string },
+  ) {
+    return {
+      avatarName: avatar.name,
+      avatarSize: avatar.size,
+      hasBanner: banner !== undefined,
+      fields,
+    };
+  }
+
+  @Post("/attachments")
+  uploadAttachments(
+    @UploadedFiles("attachments", {
+      minCount: 1,
+      maxCount: 5,
+      maxSize: 2 * 1024 * 1024,
+      maxTotalSize: 10 * 1024 * 1024,
+      allowedMimeTypes: ["application/pdf", "image/*"],
+    })
+    attachments: File[],
+  ) {
+    return { files: attachments.map((f) => ({ name: f.name, size: f.size })) };
+  }
+}
+```
+
+- **Standardized error responses**:
+  - `400` (`MISSING_FILE`, `TOO_FEW_FILES`, `TOO_MANY_FILES`, `INVALID_MULTIPART`)
+  - `413` (`FILE_TOO_LARGE`, `FILES_TOO_LARGE`, `PAYLOAD_TOO_LARGE`)
+  - `415` (`UNSUPPORTED_MEDIA_TYPE`, `INVALID_FILE_TYPE`)
+- **Automatic body-limit ceiling**: Declaring `maxSize` or `maxTotalSize` automatically raises the route's bounded body ceiling above the 1 MiB default (while explicit `@BodyLimit(...)` remains the hard override).
+- **Companion `@Body()` fields**: When `@Body()` is combined with `@UploadedFile()` / `@UploadedFiles()`, it receives non-file text fields as a plain object (`Record<string, string | string[]>`), supporting Standard Schema validation (`@Body(MySchema)`) and OpenAPI field merging. Routes with only `@Body() form: FormData` still receive raw `FormData`.

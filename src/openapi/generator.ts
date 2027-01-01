@@ -7,6 +7,7 @@ import {
 import type {
   ExtractedAppMetadata,
   JsonSchema,
+  OpenApiEncoding,
   OpenApiSecurityScheme,
 } from "./metadata.ts";
 
@@ -20,6 +21,7 @@ export interface OpenApiParameter {
 
 export interface OpenApiMediaType {
   readonly schema: JsonSchema;
+  readonly encoding?: Record<string, OpenApiEncoding>;
 }
 
 export interface OpenApiRequestBody {
@@ -110,6 +112,10 @@ export function generateOpenApiDocument(
           content: {
             [route.body.contentType]: {
               schema: route.body.schema,
+              ...(route.body.encoding &&
+              Object.keys(route.body.encoding).length > 0
+                ? { encoding: route.body.encoding }
+                : {}),
             },
           },
         }

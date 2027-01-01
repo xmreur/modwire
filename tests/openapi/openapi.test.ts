@@ -659,4 +659,137 @@ export async function bootstrap() {
       await rm(tmpDir, { recursive: true, force: true });
     }
   });
+
+  test("extracts @UploadedFile() and @UploadedFiles() into multipart/form-data OpenAPI 3.1 format: binary schemas", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "modwire-upload-oa-"));
+    try {
+      const srcImport = path.resolve(import.meta.dir, "../../src/index.ts");
+      const appFile = path.join(tmpDir, "main.ts");
+
+      await writeFile(
+        appFile,
+        `import {
+  Body,
+  Controller,
+  Module,
+  Post,
+  UploadedFile,
+  UploadedFiles,
+} from "${srcImport}";
+
+interface ProfileFields {
+  displayName: string;
+  bio?: string;
+}
+
+@Controller("/media")
+class MediaController {
+  @Post("/avatar")
+  uploadAvatar(
+    @UploadedFile("avatar", {
+      maxSize: 5 * 1024 * 1024,
+      allowedMimeTypes: ["image/png", "image/jpeg"],
+    })
+    avatar: File,
+    @UploadedFile("banner", { required: false })
+    banner?: File,
+    @Body() fields?: ProfileFields,
+  ): { ok: boolean } {
+    void avatar;
+    void banner;
+    void fields;
+    return { ok: true };
+  }
+
+  @Post("/attachments")
+  uploadAttachments(
+    @UploadedFiles("attachments", {
+      minCount: 1,
+      maxCount: 5,
+      maxTotalSize: 10 * 1024 * 1024,
+      allowedMimeTypes: ["application/pdf"],
+    })
+    attachments: File[],
+  ): { count: number } {
+    return { count: attachments.length };
+  }
+}
+
+@Module({ controllers: [MediaController] })
+export class AppModule {}
+`,
+        "utf8",
+      );
+
+      const metadata = await analyzer.analyze({
+        cwd: tmpDir,
+        rootFiles: [appFile],
+        tsconfigPath: path.resolve(import.meta.dir, "../../tsconfig.json"),
+      });
+
+      const doc = generateOpenApiDocument(metadata, {
+        title: "Media API",
+        version: "1.0.0",
+      });
+
+      // 1. Single required file + optional file + companion @Body() fields
+      const avatarOp = doc.paths["/media/avatar"]?.post;
+      expect(avatarOp).toBeDefined();
+      expect(avatarOp?.requestBody?.required).toBe(true);
+      const avatarMultipart =
+        avatarOp?.requestBody?.content["multipart/form-data"];
+      expect(avatarMultipart).toBeDefined();
+      expect(avatarMultipart?.schema).toEqual({
+        type: "object",
+        properties: {
+          displayName: { type: "string" },
+          bio: { type: "string" },
+          avatar: {
+            type: "string",
+            format: "binary",
+            description:
+              "Max size: 5242880 bytes. Allowed MIME types: image/png, image/jpeg",
+          },
+          banner: {
+            type: "string",
+            format: "binary",
+          },
+        },
+        required: ["displayName", "avatar"],
+      });
+      expect(avatarMultipart?.encoding).toEqual({
+        avatar: { contentType: "image/png, image/jpeg" },
+      });
+      expect(avatarOp?.responses["400"]).toBeDefined();
+      expect(avatarOp?.responses["413"]).toBeDefined();
+      expect(avatarOp?.responses["415"]).toBeDefined();
+
+      // 2. Multiple files with minItems, maxItems, encoding, and automatic 413/415
+      const attachOp = doc.paths["/media/attachments"]?.post;
+      expect(attachOp).toBeDefined();
+      const attachMultipart =
+        attachOp?.requestBody?.content["multipart/form-data"];
+      expect(attachMultipart?.schema).toEqual({
+        type: "object",
+        properties: {
+          attachments: {
+            type: "array",
+            items: { type: "string", format: "binary" },
+            minItems: 1,
+            maxItems: 5,
+            description:
+              "Max total size: 10485760 bytes. Allowed MIME types: application/pdf",
+          },
+        },
+        required: ["attachments"],
+      });
+      expect(attachMultipart?.encoding).toEqual({
+        attachments: { contentType: "application/pdf" },
+      });
+      expect(attachOp?.responses["413"]).toBeDefined();
+      expect(attachOp?.responses["415"]).toBeDefined();
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

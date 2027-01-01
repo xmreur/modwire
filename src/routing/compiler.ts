@@ -7,6 +7,7 @@ import type {
   Middleware,
   RouteInfo,
 } from "../core/types.ts";
+import { computeUploadBodyLimit } from "../http/upload.ts";
 import { isMiddlewareClass } from "../middleware/middleware.ts";
 import type {
   CompiledModuleGraph,
@@ -53,6 +54,7 @@ export interface CompiledRoute {
   readonly defaultStatus?: number;
   readonly defaultHeaders: readonly [string, string][];
   readonly maxBodyBytes?: number;
+  readonly uploadMaxBodyBytes?: number;
   readonly rateLimit?: RateLimitRouteConfig;
 }
 
@@ -137,6 +139,7 @@ export class RouteCompiler {
           defaultStatus: routeMeta.statusCode,
           defaultHeaders: routeMeta.headers,
           maxBodyBytes: routeMeta.maxBodyBytes,
+          uploadMaxBodyBytes: computeUploadBodyLimit(params),
           rateLimit: routeMeta.rateLimit,
         };
 

@@ -42,6 +42,8 @@ export {
   RateLimit,
   Req,
   SkipRateLimit,
+  UploadedFile,
+  UploadedFiles,
 } from "./controllers/decorators.ts";
 
 // Dependency Injection
@@ -76,6 +78,11 @@ export {
   type ParseBodyOptions,
 } from "./http/body.ts";
 export type { CookieOptions } from "./http/cookies.ts";
+export {
+  DEFAULT_UPLOAD_FIELD,
+  type UploadedFileOptions,
+  type UploadedFilesOptions,
+} from "./http/upload.ts";
 
 // Validation (Standard Schema v1 + JSON Schema validator)
 export {
@@ -169,6 +176,7 @@ export type {
   ExtractedResponseMetadata,
   ExtractedRouteMetadata,
   JsonSchema,
+  OpenApiEncoding,
   OpenApiSecurityScheme,
 } from "./openapi/metadata.ts";
 
@@ -192,6 +200,7 @@ export {
   TooManyRequestsError,
   UnauthorizedError,
   UnprocessableEntityError,
+  UnsupportedMediaTypeError,
   type FrameworkErrorBody,
 } from "./core/errors.ts";
 
