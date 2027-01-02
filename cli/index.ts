@@ -45,12 +45,15 @@ Runtime & Build Commands:
   build                            Compile metadata and build the application for production
   check                            Validate TypeScript, decorators, and metadata extraction
   openapi                          Generate the OpenAPI 3.1 specification
+  client                           Generate a zero-dependency typed Fetch SDK from metadata
 
 Common Options:
   --cwd <dir>                      Working directory (default: process.cwd())
   --entry <file>                   Application entry point (default: src/main.ts or src/index.ts)
   --tsconfig <file>                Path to tsconfig.json
-  --out <file>                     Output file path (for openapi)
+  --out <file>                     Output file path (for openapi, client)
+  --metadata <file>                Existing .modwire/metadata.json path (for client)
+  --name <factoryName>             Client factory function name (for client, default: createClient)
   --outdir <dir>                   Output directory (for build, default: dist)
   --title <title>                  OpenAPI info.title
   --version <ver>                  OpenAPI info.version
@@ -200,6 +203,19 @@ export async function runCli(argv: readonly string[]): Promise<number> {
         out: typeof flags.out === "string" ? flags.out : undefined,
         title: typeof flags.title === "string" ? flags.title : undefined,
         version: typeof flags.version === "string" ? flags.version : undefined,
+      });
+    }
+    case "client": {
+      const { runClientCommand } = await import("./commands/client.ts");
+      return runClientCommand({
+        cwd,
+        entry,
+        tsconfig,
+        metadata:
+          typeof flags.metadata === "string" ? flags.metadata : undefined,
+        skipAnalyze: flags["skip-analyze"] === true,
+        out: typeof flags.out === "string" ? flags.out : undefined,
+        name: typeof flags.name === "string" ? flags.name : undefined,
       });
     }
     case "build": {

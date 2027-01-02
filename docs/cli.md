@@ -101,6 +101,29 @@ Extracts metadata, writes `.modwire/metadata.json` and `.modwire/context.d.ts`, 
 modwire openapi --out openapi.json --title "My API" --version "1.0.0"
 ```
 
+### `modwire client`
+Generates a zero-dependency, end-to-end typed Fetch SDK directly from `.modwire/metadata.json` (paths, params, query, headers, JSON & `multipart/form-data` bodies, SSE streams, responses, and standardized `ApiError` types).
+
+```bash
+# Analyze project + generate typed Fetch client
+modwire client --out sdk/client.ts
+
+# Generate instantly from existing .modwire/metadata.json (skips TS analysis)
+modwire client --skip-analyze --out sdk/client.ts
+modwire client --metadata .modwire/metadata.json --name createApiClient --out sdk/client.ts
+```
+
+```ts
+import { ApiError, createClient } from "./sdk/client.ts";
+
+const api = createClient({
+  baseUrl: "http://localhost:3000",
+  headers: () => ({ authorization: `Bearer ${token}` }),
+});
+
+const item = await api.items.create({ body: { name: "Widget" } });
+```
+
 ### `modwire build`
 Runs type checking + metadata extraction, bundles the production app into `--outdir` (default: `dist`) using `Bun.build` (for Bun projects) or `tsc` (for Node.js / Deno projects), and copies `metadata.json` alongside the bundle.
 
