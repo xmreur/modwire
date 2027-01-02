@@ -20,25 +20,25 @@
 ## Next Roadmap (v0.2+)
 
 ### End-to-End Type-Safe Client, Streaming & Validation
-- **Typed Fetch Client Generator (`modwire client`)**: Generate a zero-dependency, end-to-end typed Fetch SDK directly from `.modwire/metadata.json` (paths, params, bodies, responses, and standardized error types).
-- **File Upload Decorators (`@UploadedFile()` / `@UploadedFiles()`)**: First-class typed multipart uploads with per-route size/MIME limits and automatic `multipart/form-data` OpenAPI 3.1 `format: binary` schemas.
-- **Server-Sent Events (`ctx.sse()` / `@Sse()`)**: Typed `text/event-stream` streaming responses with heartbeat keep-alive and abort-signal cleanup.
-- **Full Standard Schema JSON Constraint Extraction**: Extend static OpenAPI constraint extraction across all Standard Schema libraries (Zod, Valibot, ArkType, TypeBox, etc.) and their full constraint sets.
+- [x] **Typed Fetch Client Generator (`modwire client`)**: Generate a zero-dependency, end-to-end typed Fetch SDK directly from `.modwire/metadata.json` (paths, params, bodies, responses, and standardized error types).
+- [x] **File Upload Decorators (`@UploadedFile()` / `@UploadedFiles()`)**: First-class typed multipart uploads with per-route size/MIME limits and automatic `multipart/form-data` OpenAPI 3.1 `format: binary` schemas.
+- [x] **Server-Sent Events (`ctx.sse()` / `@Sse()`)**: Typed `text/event-stream` streaming responses with heartbeat keep-alive and abort-signal cleanup.
+- [x] **Full Standard Schema JSON Constraint Extraction**: Extend static OpenAPI constraint extraction across all Standard Schema libraries (Zod, Valibot, ArkType, TypeBox, etc.) and their full constraint sets.
 
 ### Scheduling (`modwire/schedule`)
-- **Cron & Scheduled Tasks**: Explicit `@Cron(...)` and `@Interval(...)` tasks with constructor DI, overlap protection (`preventOverlap: true`), timezone support, and clean teardown on `app.close()`.
+- [ ] **Cron & Scheduled Tasks**: Explicit `@Cron(...)` and `@Interval(...)` tasks with constructor DI, overlap protection (`preventOverlap: true`), timezone support, and clean teardown on `app.close()`.
 
 ### CLI & Developer Experience (`modwire-cli`)
-- **New Code Generation Schematics**: `modwire g gateway`, `modwire g worker`, and `modwire g listener` with automatic `@Module()` / `WsModule.register()` / `QueueModule.register()` / `EventsModule.register()` wiring.
-- **Interactive Route & DI Graph Inspector (`modwire inspect`)**: Inspect the compiled module graph, full route table (with effective middleware chains & OpenAPI status codes), and provider scopes.
-- **Static `MODWIRE_MISSING_CONTEXT_KEY` Diagnostic**: Warn/error in `modwire check` and `modwire dev` when a handler reads a non-nullable `ctx.get("<key>")` without a middleware that sets `"<key>"` attached to that route/controller/module/app.
+- [ ] **New Code Generation Schematics**: `modwire g gateway`, `modwire g worker`, and `modwire g listener` with automatic `@Module()` / `WsModule.register()` / `QueueModule.register()` / `EventsModule.register()` wiring.
+- [ ] **Interactive Route & DI Graph Inspector (`modwire inspect`)**: Inspect the compiled module graph, full route table (with effective middleware chains & OpenAPI status codes), and provider scopes.
+- [ ] **Static `MODWIRE_MISSING_CONTEXT_KEY` Diagnostic**: Warn/error in `modwire check` and `modwire dev` when a handler reads a non-nullable `ctx.get("<key>")` without a middleware that sets `"<key>"` attached to that route/controller/module/app.
 
 ### HTTP, API Versioning & Edge Runtime
-- **API Versioning (`app.enableVersioning(...)`)**: First-class controller-level and per-route versioning (`@Version(...)`), configured in `main.ts` via `app.enableVersioning({ type: VersioningType.URI })` or `VersioningType.HEADER`, reflected automatically in OpenAPI.
-- **Response Compression Middleware (`compressionMiddleware`)**: Zero-dependency streaming `gzip` / `deflate` / `br` using Web `CompressionStream` with `minBytes` threshold and `Accept-Encoding` negotiation.
-- **Static File Serving Helper (`staticMiddleware`)**: Path-traversal-safe static asset serving with `ETag`, `Cache-Control`, and `Range` support.
-- **Edge Runtime Adapter (`modwire/adapters/edge`)**: One-liner `createFetchHandler(AppModule)` with lazy cold-start `app.init()` for Cloudflare Workers, Vercel Edge, and Deno Deploy.
+- [ ] **API Versioning (`app.enableVersioning(...)`)**: First-class controller-level and per-route versioning (`@Version(...)`), configured in `main.ts` via `app.enableVersioning({ type: VersioningType.URI })` or `VersioningType.HEADER`, reflected automatically in OpenAPI.
+- [ ] **Response Compression Middleware (`compressionMiddleware`)**: Zero-dependency streaming `gzip` / `deflate` / `br` using Web `CompressionStream` with `minBytes` threshold and `Accept-Encoding` negotiation.
+- [ ] **Static File Serving Helper (`staticMiddleware`)**: Path-traversal-safe static asset serving with `ETag`, `Cache-Control`, and `Range` support.
+- [ ] **Edge Runtime Adapter (`modwire/adapters/edge`)**: One-liner `createFetchHandler(AppModule)` with lazy cold-start `app.init()` for Cloudflare Workers, Vercel Edge, and Deno Deploy.
 
 ### Security & Distributed Rate Limiting
-- **CSRF Protection Middleware (`csrfMiddleware`)**: Double-submit cookie and origin-check protection for cookie-authenticated apps.
-- **Pluggable Rate-Limit Stores**: Allow `rateLimitMiddleware({ store })` to use `CacheService` (e.g. `RedisCacheStore`) or a custom store for distributed multi-instance rate limiting.
+- [ ] **CSRF Protection Middleware (`csrfMiddleware`)**: Double-submit cookie and origin-check protection for cookie-authenticated apps.
+- [ ] **Pluggable Rate-Limit Stores**: Allow `rateLimitMiddleware({ store })` to use `CacheService` (e.g. `RedisCacheStore`) or a custom store for distributed multi-instance rate limiting.
