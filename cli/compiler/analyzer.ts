@@ -68,9 +68,9 @@ import type {
 import { TypeToSchemaConverter } from "./type-converter.ts";
 import {
   extractLiteralDefault,
-  extractZodSchemaConstraints,
+  extractStandardSchemaConstraints,
   mergeSchemaConstraints,
-} from "./zod-extractor.ts";
+} from "./schema-extractor.ts";
 
 // Kept local so `modwire-cli` stays compatible with any `modwire@0.1.x` runtime version
 // without failing ESM linking on newer named exports.
@@ -1618,13 +1618,13 @@ export class ProjectAnalyzer {
           locationLabel: `${locationPrefix}(@Body ${paramName})`,
         });
         const schemaArg = info.call.arguments[0];
-        const zodExtracted = schemaArg
-          ? await extractZodSchemaConstraints(schemaArg, checker)
+        const schemaExtracted = schemaArg
+          ? await extractStandardSchemaConstraints(schemaArg, checker)
           : null;
-        if (zodExtracted) {
+        if (schemaExtracted) {
           schema = mergeSchemaConstraints(
             schema,
-            zodExtracted.schema,
+            schemaExtracted.schema,
             converter.schemas,
           );
         }
@@ -1668,7 +1668,7 @@ export class ProjectAnalyzer {
         return {
           kind: "body",
           body: {
-            required: !isOptional && !(zodExtracted?.optional ?? false),
+            required: !isOptional && !(schemaExtracted?.optional ?? false),
             contentType: "application/json",
             schema,
           },
@@ -1695,13 +1695,13 @@ export class ProjectAnalyzer {
         file,
         locationLabel: `${locationPrefix}(@${info.name} ${name})`,
       });
-      const zodExtracted = schemaArg
-        ? await extractZodSchemaConstraints(schemaArg, checker)
+      const schemaExtracted = schemaArg
+        ? await extractStandardSchemaConstraints(schemaArg, checker)
         : null;
-      if (zodExtracted) {
+      if (schemaExtracted) {
         schema = mergeSchemaConstraints(
           schema,
-          zodExtracted.schema,
+          schemaExtracted.schema,
           converter.schemas,
         );
       }
@@ -1754,7 +1754,7 @@ export class ProjectAnalyzer {
             required:
               paramIn === "path"
                 ? true
-                : !isOptional && !(zodExtracted?.optional ?? false),
+                : !isOptional && !(schemaExtracted?.optional ?? false),
             schema,
             ...(schema.description ? { description: schema.description } : {}),
           },
